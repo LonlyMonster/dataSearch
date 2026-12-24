@@ -6,11 +6,22 @@ TEMPLATE = Path(__file__).parents[2] / "resources" / "template" / "项目.xlsx"
 
 def test_registry_is_complete_and_matches_approved_counts():
     fields = build_registry(TEMPLATE)
-    assert len(fields) == 502
-    assert [field.field_code for field in fields] == [f"col_{i:03d}" for i in range(1, 503)]
-    assert sum(field.kind.value in {"integer", "decimal", "money", "percentage"} for field in fields) == 224
-    assert sum(field.kind.value == "date" for field in fields) == 14
-    assert sum(field.kind.value in {"text", "enum"} for field in fields) == 264
+    assert len(fields) == len({field.field_code for field in fields}) == 630
+    assert {field.excel_column for field in fields if field.kind.value == "date"} == {
+        "O", "P", "Q", "R", "SW", "WB", "XC",
+    }
+    assert {field.kind.value for field in fields} == {"date", "text"}
+    assert all(field.excel_number_format == ("yyyy-mm-dd" if field.kind.value == "date" else "@")
+               for field in fields)
+    by_code = {field.field_code: field for field in fields}
+    assert "col_111" not in by_code
+    assert [by_code[code].excel_column for code in ("col_449", "col_453", "col_457", "col_461")] == [
+        "SX", "TB", "TF", "TL",
+    ]
+    assert {field.excel_column: field.alias_of for field in fields if field.alias_of} == {
+        "SU": "col_002", "SV": "col_005", "SW": "col_017",
+        "VZ": "col_002", "WA": "col_013", "WB": "col_017",
+    }
     assert fields[12].field_code == "col_013"
     assert fields[12].original_header == "A1.住院号"
     assert fields[12].required is True

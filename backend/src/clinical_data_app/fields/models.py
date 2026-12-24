@@ -27,3 +27,4 @@ class FieldDefinition:
     filterable: bool
     decimal_places: int | None
     excel_number_format: str
+    alias_of: str | None = None

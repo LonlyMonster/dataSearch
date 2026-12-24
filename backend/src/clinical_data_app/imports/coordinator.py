@@ -267,12 +267,12 @@ class ImportCoordinator:
                     "updated_at=CURRENT_TIMESTAMP,version=version+1 WHERE id=?",
                     (*(value[1] for value in changes.values()), json_text(formats), record_id),
                 )
-        connection.executemany(
-            "INSERT INTO record_changes(record_id,hospital_no,field_code,field_name,"
-            "old_value,new_value,old_format,new_format,source,batch_id) VALUES (?,?,?,?,?,?,?,?,'import',?)",
-            ((record_id, hospital, code, self.registry[code].display_name, *change, batch_id)
-             for code, change in changes.items()),
-        )
+                connection.executemany(
+                    "INSERT INTO record_changes(record_id,hospital_no,field_code,field_name,"
+                    "old_value,new_value,old_format,new_format,source,batch_id) VALUES (?,?,?,?,?,?,?,?,'import',?)",
+                    ((record_id, hospital, code, self.registry[code].display_name, *change, batch_id)
+                     for code, change in changes.items()),
+                )
         connection.execute(
             "INSERT INTO import_originals(batch_id,row_number,record_id,original_cells_json) VALUES (?,?,?,?)",
             (batch_id, row.number, record_id, entry["original_cells_json"]),

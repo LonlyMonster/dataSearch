@@ -1,22 +1,37 @@
 from itertools import chain
 
+from openpyxl.utils.cell import column_index_from_string
 
-def inclusive(start: int, end: int) -> set[int]:
-    return set(range(start, end + 1))
+TEMPLATE_COLUMN_COUNT = 630
 
-NUMERIC_COLUMNS = set().union(
-    {19, 21, 25, 26, 27, 28},
-    inclusive(54, 58), {60, 61}, inclusive(63, 136),
-    inclusive(137, 169), {178, 179}, inclusive(181, 216), {223, 224},
-    {232, 243, 246, 247, 248, 250, 255},
-    {268, 269, 275, 277, 282, 284, 289, 291, 296, 298, 303, 305, 310, 312},
-    {325, 338, 349},
-    inclusive(394, 398), inclusive(400, 405), {407, 409, 410, 411, 412},
-    set(range(450, 489, 2)), {490, 492, 494, 496},
+# Existing database field codes stay tied to their original meaning.
+_MOVED_RANGES = (
+    ("A", "DE", "A"), ("DF", "DF", "EP"), ("DH", "DI", "FE"),
+    ("DJ", "OS", "FX"), ("OT", "OT", "RJ"), ("OU", "OV", "RH"),
+    ("OW", "QF", "RK"), ("QG", "QP", "SX"), ("QQ", "QV", "TJ"),
+    ("QW", "RH", "TR"), ("RI", "RJ", "UF"), ("RK", "RL", "UJ"),
+    ("RM", "RP", "UN"), ("RQ", "RR", "UZ"), ("RS", "RT", "VH"),
+    ("RU", "SB", "VR"), ("SC", "SH", "XA"),
 )
+LEGACY_INDEX_BY_POSITION = {}
+for first, last, destination in _MOVED_RANGES:
+    start, end, target = map(column_index_from_string, (first, last, destination))
+    LEGACY_INDEX_BY_POSITION.update({target + offset: index for offset, index in enumerate(range(start, end + 1))})
 
-DATE_COLUMNS = {1, 15, 16, 17, 18, 50, 51, 53, 254, 259, 260, 264, 265, 499}
-AMBIGUOUS_TEXT_COLUMNS = {44, 46, 253, 258, 263}
+ALIAS_BY_POSITION = {
+    column_index_from_string(column): code for column, code in {
+        "SU": "col_002", "SV": "col_005", "SW": "col_017",
+        "VZ": "col_002", "WA": "col_013", "WB": "col_017",
+    }.items()
+}
+
+
+def field_code_for_position(position: int) -> str:
+    return f"col_{LEGACY_INDEX_BY_POSITION.get(position, 502 + position):03d}"
+
+
+DATE_COLUMNS = frozenset({15, 16, 17, 18, 499})
+EXCLUDED_CONTACT_FIELDS = frozenset(f"col_{index:03d}" for index in range(7, 13))
 
 GROUP_COLUMNS = {
     "patient_basic": {2, *range(6, 13), 15, *range(20, 25), 26, 27, 28},
@@ -39,9 +54,6 @@ GROUP_COLUMNS = {
     "document_management": set(range(499, 503)),
 }
 
-assert len(NUMERIC_COLUMNS) == 224
-assert len(DATE_COLUMNS) == 14
-assert not NUMERIC_COLUMNS & DATE_COLUMNS
 assert set(chain.from_iterable(GROUP_COLUMNS.values())) == set(range(1, 503))
 assert sum(len(columns) for columns in GROUP_COLUMNS.values()) == 502
 

@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ApiError, downloadResponse, post, request, type Session } from './api';
 import { Login } from './Login';
+import { ChangePassword } from './ChangePassword';
 import { Imports } from './Imports';
 import { History } from './History';
 import { RecordDetail } from './RecordDetail';
@@ -19,6 +20,8 @@ function App() {
   const [recordId, setRecordId] = useState<number | null>(null);
   const dirtyRecord = useRef(false);
   const [help, setHelp] = useState(false);
+  const [changingPassword, setChangingPassword] = useState(false);
+  const [passwordChanged, setPasswordChanged] = useState(false);
   const [fields, setFields] = useState([]);
   const [recordsRevision, setRecordsRevision] = useState(0);
   const expiry = useRef(0);
@@ -28,6 +31,7 @@ function App() {
     expiry.current = Date.now() + data.remainingMs;
     setSession(data);
     setConnectionError('');
+    setPasswordChanged(false);
   }, []);
   const expire = useCallback(() => {
     setSession(null);
@@ -35,6 +39,7 @@ function App() {
     setPage('records');
     setRecordId(null);
     setHelp(false);
+    setChangingPassword(false);
   }, []);
   const readSession = useCallback(async () => {
     applySession(await (await request('/api/session')).json());
@@ -153,10 +158,14 @@ function App() {
       <strong>临床数据工作台</strong>
       {session && <div className="top-actions">
         <Button kind="ghost" size="sm" onClick={() => setHelp(true)}>使用说明</Button>
+        <Button kind="ghost" size="sm" onClick={() => { if (allowLeave()) setChangingPassword(true); }}>修改密码</Button>
         <Button kind="ghost" size="sm" onClick={() => void logout()}>退出</Button>
       </div>}
     </header>
     {connectionError && <SystemNotification kind="error" title={connectionError} />}
+    {passwordChanged && !session && <SystemNotification kind="success" title="密码已修改，请使用新密码重新登录。" />}
+    {changingPassword && csrf && <ChangePassword csrf={csrf} onClose={() => setChangingPassword(false)}
+      onChanged={() => { expire(); setPasswordChanged(true); }} onExpired={onExpired} />}
     {checking ? <p className="loading-session">正在检查会话…</p> : !session ? <Login onLogin={readSession} /> :
       <div className={page === 'records' && recordId !== null ? 'workspace workspace--record-detail' : 'workspace'}>
         <aside><nav aria-label="工作区">

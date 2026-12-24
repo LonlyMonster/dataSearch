@@ -42,7 +42,7 @@ export function History({ record, revision, onExpired }: {
       }).finally(() => { if (!abort.signal.aborted) setLoading(false); });
     return () => abort.abort();
   }, [record, query, cursor, revision, onExpired]);
-  return <section className={record ? 'detail-history' : undefined} tabIndex={record ? 0 : undefined}
+  return <section className={record ? 'detail-history' : 'history-page'} tabIndex={record ? 0 : undefined}
     aria-label={record ? '本条记录的修改历史' : '修改历史'}>
     {record ? <h2>最近修改</h2> : <>
       <header className="page-head"><h1>修改历史</h1></header>
@@ -58,7 +58,7 @@ export function History({ record, revision, onExpired }: {
       </form>
     </>}
     {error && <SystemNotification kind="error" title={error} />}
-    {loading && <p role="status">正在查询修改历史…</p>}
+    {loading && <p className="history-loading" role="status">正在查询修改历史…</p>}
     {!loading && !error && result.items.length === 0 && <p className="history-empty">没有符合条件的修改记录。</p>}
     {record ? <ol className="history-events">
       {result.items.map((item) => <li key={item.id}>

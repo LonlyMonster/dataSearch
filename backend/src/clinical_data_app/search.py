@@ -76,7 +76,7 @@ def predicate(condition: FilterCondition, registry: FieldRegistry) -> tuple[str,
                 return f"{col} {COMPARISONS[op]} ?", args
             if op == "between" and len(args) == 2 and parsed[0] <= parsed[1]:
                 return f"{col} BETWEEN ? AND ?", args
-        elif op == "in" and field.kind == FieldKind.ENUM and isinstance(value, list):
+        elif op == "in" and field.kind in {FieldKind.ENUM, FieldKind.TEXT} and isinstance(value, list):
             if 1 <= len(value) <= 20:
                 marks = ", ".join("?" for _ in value)
                 return f"{col} IN ({marks})", [str(item) for item in value]
@@ -126,13 +126,3 @@ def build_search_query(request: SearchRequest, registry: FieldRegistry):
     order += f" {request.sort_direction.upper()}, id DESC"
     where = " WHERE " + " AND ".join(clauses) if clauses else ""
     return where, parameters, order
-
-
-def mask_list_value(value: str | None, code: str) -> str | None:
-    if not value:
-        return value
-    if code == "col_002":
-        return value[0] + "*"
-    if code == "col_013":
-        return value[:4] + "****" + value[-2:] if len(value) > 6 else "*" * len(value)
-    return value

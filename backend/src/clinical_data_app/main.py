@@ -31,9 +31,8 @@ from .search import (
     SearchRequest,
     build_search_query,
     compare_decimals,
-    mask_list_value,
 )
-from .security import AdminCredentials, AuthStore, CapacityExceeded
+from .security import AdminCredentials, AuthStore, CapacityExceeded, encode_password
 
 SESSION_COOKIE = "__Host-clinical-session"
 CAPTCHA_COOKIE = "__Host-clinical-captcha"
@@ -44,6 +43,11 @@ class LoginRequest(BaseModel):
     username: str = Field(max_length=128)
     password: str = Field(max_length=256)
     captcha: str = Field(max_length=16)
+
+
+class PasswordChangeRequest(BaseModel):
+    currentPassword: str = Field(min_length=1, max_length=256)
+    newPassword: str = Field(min_length=8, max_length=256)
 
 
 def render_captcha(code: str) -> bytes:
@@ -87,6 +91,8 @@ def create_app(
 
     imports = ImportCoordinator(database, registry, config.preflight_dir)
     export_lock = Lock()
+    credential_lock = Lock()
+    credentials = auth_provider
 
     async def expire_staging():
         while True:
@@ -95,7 +101,14 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_app):
+        nonlocal credentials
         migrate(database, registry)
+        with closing(database.connect()) as connection:
+            saved = connection.execute(
+                "SELECT password_hash FROM admin_password WHERE username = ?", (auth_provider.username,),
+            ).fetchone()
+            if saved is not None:
+                credentials = AdminCredentials.from_hash(auth_provider.username, saved[0])
         imports.cleanup()
         expiry = create_task(expire_staging())
         try:
@@ -168,12 +181,13 @@ def create_app(
     def login(body: LoginRequest, request: Request, response: Response):
         if not store.consume_challenge(request.cookies.get(CAPTCHA_COOKIE, ""), body.captcha):
             raise HTTPException(401, "账号、密码或验证码无效")
-        if not auth_provider.verify(body.username, body.password):
-            raise HTTPException(401, "账号、密码或验证码无效")
-        try:
-            token = store.start_session(request.cookies.get(SESSION_COOKIE, ""))
-        except CapacityExceeded:
-            raise HTTPException(429, "登录请求过多，请稍后重试") from None
+        with credential_lock:
+            if not credentials.verify(body.username, body.password):
+                raise HTTPException(401, "账号、密码或验证码无效")
+            try:
+                token = store.start_session(request.cookies.get(SESSION_COOKIE, ""))
+            except CapacityExceeded:
+                raise HTTPException(429, "登录请求过多，请稍后重试") from None
         response.set_cookie(SESSION_COOKIE, token, secure=True, httponly=True, samesite="strict")
         response.delete_cookie(CAPTCHA_COOKIE, secure=True, httponly=True, samesite="strict")
         return {"authenticated": True}
@@ -198,6 +212,26 @@ def create_app(
         response.delete_cookie(SESSION_COOKIE, secure=True, httponly=True, samesite="strict")
         return {"authenticated": False}
 
+    @app.post("/api/auth/password", status_code=204)
+    def change_password(body: PasswordChangeRequest, request: Request, response: Response):
+        nonlocal credentials
+        if not body.newPassword.strip() or body.newPassword == body.currentPassword:
+            raise HTTPException(422, "新密码不能全为空白，也不能与当前密码相同")
+        with credential_lock:
+            current_session(request)
+            if not credentials.verify(credentials.username, body.currentPassword):
+                raise HTTPException(422, "当前密码不正确")
+            encoded = encode_password(body.newPassword)
+            with database.transaction() as connection:
+                connection.execute(
+                    "INSERT INTO admin_password(username, password_hash) VALUES (?, ?) "
+                    "ON CONFLICT(username) DO UPDATE SET password_hash=excluded.password_hash",
+                    (credentials.username, encoded),
+                )
+            credentials = AdminCredentials.from_hash(credentials.username, encoded)
+            store.end_all_sessions()
+        response.delete_cookie(SESSION_COOKIE, secure=True, httponly=True, samesite="strict")
+
     @app.get("/api/fields")
     def fields():
         return {"items": [
@@ -220,7 +254,7 @@ def create_app(
         return {
             "items": [
                 {"id": row["id"], "version": row["version"],
-                 "values": {code: mask_list_value(row[code], code) for code in LIST_FIELDS}}
+                 "values": {code: row[code] for code in LIST_FIELDS}}
                 for row in rows
             ],
             "total": total, "page": body.page, "pageSize": body.page_size,

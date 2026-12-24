@@ -104,7 +104,7 @@ export function Imports({ csrf, onCommitted, onExpired }: {
 
   return <section aria-labelledby="imports-heading">
     <header className="page-head">
-      <div><h1 id="imports-heading">导入 Excel</h1><p>按模板校验 Sheet1，每批最多 10,000 行</p></div>
+      <div><h1 id="imports-heading">导入 Excel</h1><p>使用 630 列模板的 Sheet1，每批最多 10,000 行</p></div>
       <Button kind="secondary" size="md" disabled={busy}
         onClick={() => void download('/api/imports/template.xlsx', '项目.xlsx')}>下载导入模板</Button>
     </header>

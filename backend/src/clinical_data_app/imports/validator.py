@@ -97,10 +97,12 @@ def normalize_cell(field: FieldDefinition, cell: OriginalCell, epoch=WINDOWS_EPO
     if cell.kind == "n" and field.field_code in {
         "col_007", "col_009", "col_010", "col_013", "col_014"
     }:
-        value = exact_number(raw, True, "General").split(".")[0]
-        if re.fullmatch(r"0+", cell.number_format):
-            value = value.zfill(len(cell.number_format))
-        return value
+        integer = re.fullmatch(r"([+-]?[0-9]+)(?:\.0+)?", raw)
+        if integer:
+            value = integer[1]
+            if re.fullmatch(r"0+", cell.number_format):
+                value = value.zfill(len(cell.number_format))
+            return value
     return raw.strip() if field.required else raw
 
 

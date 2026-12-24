@@ -9,10 +9,10 @@ type Group = { code: string; name: string; size: number };
 type Detail = { version: number; hospitalNo: string; name: string | null; groups: Group[] };
 type Field = {
   fieldCode: string; displayName: string; kind: string; required: boolean;
-  value: string | null; format: string | null; options: Record<string, string>;
+  value: string | null; format: string | null; options: Record<string, string>; readOnly?: boolean;
 };
 type Batch = { batchId: number; rowNumber: number; filename: string };
-type Original = { fieldCode: string; displayName: string; original: {
+type Original = { fieldCode: string; displayName: string; readOnly?: boolean; original: {
   raw: string | null; kind: string; number_format: string; formula: string | null;
 } | null };
 
@@ -144,8 +144,11 @@ export function RecordDetail({ id, csrf, onBack, onSaved, onDirty, onExpired }: 
   }
 
   return <section className="record-detail-panel" aria-labelledby="record-detail-heading">
+    <Button className="record-back" kind="secondary" size="sm" onClick={onBack} disabled={saving}>
+      返回住院记录
+    </Button>
     <header className="page-head">
-      <div><Button kind="ghost" size="sm" onClick={onBack} disabled={saving}>返回住院记录</Button>
+      <div>
         <h1 id="record-detail-heading">{detail?.name || '住院记录详情'}</h1>
         {detail && <p>住院号 {detail.hospitalNo} · 版本 {detail.version}</p>}
       </div>
@@ -180,8 +183,8 @@ export function RecordDetail({ id, csrf, onBack, onSaved, onDirty, onExpired }: 
         </div>}
         {batch ? <dl className="original-values">
           {!original && <div role="status">正在载入导入原值…</div>}
-          {original?.map(({ fieldCode, displayName, original: cell }) => <div key={fieldCode}>
-            <dt>{displayName}</dt><dd>{cell?.raw ?? '空白'}</dd>
+          {original?.map(({ fieldCode, displayName, readOnly, original: cell }) => <div key={fieldCode}>
+            <dt>{displayName}</dt><dd>{readOnly ? '' : cell?.raw ?? '空白'}</dd>
             {cell && cell.number_format !== 'General' && <dd className="field-metadata">Excel 格式 {cell.number_format}</dd>}
           </div>)}
         </dl> : <div className="editable-values">
@@ -197,7 +200,8 @@ export function RecordDetail({ id, csrf, onBack, onSaved, onDirty, onExpired }: 
             return field.kind === 'enum' ? <Select key={field.fieldCode} {...properties}>
               <SelectItem value="" text="请选择" />
               {Object.entries(field.options).map(([code, label]) => <SelectItem key={code} value={code} text={label} />)}
-            </Select> : <TextInput key={field.fieldCode} {...properties} type={field.kind === 'date' ? 'date' : 'text'}
+            </Select> : <TextInput key={field.fieldCode} {...properties} readOnly={field.readOnly}
+              type={field.kind === 'date' ? 'date' : 'text'}
               helperText={field.format?.endsWith('%') ? '单位 %' : undefined} />;
           })}
         </div>}

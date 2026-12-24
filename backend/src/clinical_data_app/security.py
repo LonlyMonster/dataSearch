@@ -28,8 +28,11 @@ class AdminCredentials:
 
     @classmethod
     def from_environment(cls) -> "AdminCredentials":
-        salt, digest = map(bytes.fromhex, os.environ["CLINICAL_ADMIN_PASSWORD_HASH"].split(":"))
-        username = os.environ["CLINICAL_ADMIN_USERNAME"]
+        return cls.from_hash(os.environ["CLINICAL_ADMIN_USERNAME"], os.environ["CLINICAL_ADMIN_PASSWORD_HASH"])
+
+    @classmethod
+    def from_hash(cls, username: str, encoded: str) -> "AdminCredentials":
+        salt, digest = map(bytes.fromhex, encoded.split(":"))
         if not username or len(salt) < 16 or len(digest) != 64:
             raise ValueError("管理员账号或密码哈希配置无效")
         return cls(username, salt, digest)
@@ -106,3 +109,7 @@ class AuthStore:
     def end_session(self, token: str) -> None:
         with self._lock:
             self._sessions.pop(token, None)
+
+    def end_all_sessions(self) -> None:
+        with self._lock:
+            self._sessions.clear()

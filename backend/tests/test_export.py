@@ -2,9 +2,8 @@ from contextlib import closing
 from pathlib import Path
 from zipfile import ZipFile
 
-import pytest
 from clinical_data_app.database import Database
-from clinical_data_app.export_service import ExportError, build_export
+from clinical_data_app.export_service import build_export
 from clinical_data_app.fields.registry import load_registry
 from clinical_data_app.imports.template_reader import read_and_validate
 from clinical_data_app.schema.migrations import migrate
@@ -38,19 +37,22 @@ def test_filtered_export_keeps_headers_styles_number_formats_and_literal_text(tm
     original = load_workbook(TEMPLATE)
     try:
         sheet = workbook["Sheet1"]
-        assert (sheet.max_row, sheet.max_column) == (2, 502)
+        assert (sheet.max_row, sheet.max_column) == (2, 630)
         assert [cell.value for cell in sheet[1]] == [cell.value for cell in original["Sheet1"][1]]
         assert sheet["A1"]._style == original["Sheet1"]["A1"]._style
         assert sheet.row_dimensions[1].height == original["Sheet1"].row_dimensions[1].height
         assert sheet["M2"].value == "000123" and sheet["M2"].data_type == "s"
         assert sheet["B2"].data_type == "s"
         assert sheet["Q2"].is_date
-        assert sheet["AA2"].data_type == "n" and sheet["AA2"].number_format == "0.000"
+        assert sheet["WA2"].value == sheet["M2"].value
+        assert sheet["SU2"].value == sheet["VZ2"].value == sheet["B2"].value
+        assert sheet["SW2"].value == sheet["WB2"].value == sheet["Q2"].value
+        assert sheet["AA2"].data_type == "s" and sheet["AA2"].value == "68.200"
     finally:
         workbook.close()
         original.close()
     with ZipFile(exported) as archive:
-        assert b"<v>68.200</v>" in archive.read("xl/worksheets/sheet1.xml")
+        assert b'<c r="AA2" t="inlineStr">' in archive.read("xl/worksheets/sheet1.xml")
     roundtrip = read_and_validate(exported, registry)
     assert not roundtrip.has_errors
     assert roundtrip.rows[0].values["col_027"] == "68.200"
@@ -65,7 +67,7 @@ def test_filtered_export_keeps_headers_styles_number_formats_and_literal_text(tm
             workbook.close()
 
 
-def test_export_fails_when_excel_numeric_precision_is_insufficient(tmp_path):
+def test_export_preserves_long_decimal_as_text(tmp_path):
     registry = load_registry(RESOURCES / "field_definitions.json")
     database = Database(tmp_path / "records.db")
     migrate(database, registry)
@@ -73,5 +75,6 @@ def test_export_fails_when_excel_numeric_precision_is_insufficient(tmp_path):
         connection.execute(
             "INSERT INTO records(col_013,col_027) VALUES ('H001','12.50000000000000100')"
         )
-    with pytest.raises(ExportError, match="AA2"):
-        build_export(database, registry, TEMPLATE, MANIFEST, SearchRequest(), tmp_path)
+    exported, _ = build_export(database, registry, TEMPLATE, MANIFEST, SearchRequest(), tmp_path)
+    with closing(exported), closing(load_workbook(exported)) as book:
+        assert book["Sheet1"]["AA2"].value == "12.50000000000000100"

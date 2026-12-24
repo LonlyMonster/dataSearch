@@ -59,6 +59,8 @@ export function Records({ search, fields, onImport, onExport, onOpenRecord, csrf
   const [naming, setNaming] = useState(false);
   const [name, setName] = useState('');
   const [savingQuery, setSavingQuery] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<SavedQuery>();
+  const [deletingQuery, setDeletingQuery] = useState(false);
   const [savedMessage, setSavedMessage] = useState('');
   const savedTrigger = useRef<HTMLButtonElement>(null);
   const savedControl = useRef<HTMLDivElement>(null);
@@ -154,6 +156,26 @@ export function Records({ search, fields, onImport, onExport, onOpenRecord, csrf
     }
   }
 
+  async function deleteSavedQuery() {
+    if (!csrf || !deleteTarget || deletingQuery) return;
+    setDeletingQuery(true);
+    setError('');
+    try {
+      await request(`/api/saved-queries/${deleteTarget.id}`, {
+        method: 'DELETE', headers: { 'X-CSRF-Token': csrf },
+      });
+      setSaved((items) => items.filter((item) => item.id !== deleteTarget.id));
+      setSavedMessage(`已删除「${deleteTarget.name}」`);
+      setDeleteTarget(undefined);
+      savedTrigger.current?.focus();
+    } catch (reason) {
+      onExpired?.(reason);
+      setError(reason instanceof Error ? reason.message : '删除常用查询失败。');
+    } finally {
+      setDeletingQuery(false);
+    }
+  }
+
   const pages = Math.max(1, Math.ceil(result.total / query.pageSize));
   const first = result.total ? (query.page - 1) * query.pageSize + 1 : 0;
   const last = Math.min(query.page * query.pageSize, result.total);
@@ -169,7 +191,7 @@ export function Records({ search, fields, onImport, onExport, onOpenRecord, csrf
   const hasConditions = !!(draft.keyword.trim() || draft.surgeryDateFrom || draft.surgeryDateTo || draft.filters.length);
   return <section className="query-workspace" aria-labelledby="records-heading">
     <header className="page-head">
-      <div><h1 id="records-heading">住院记录</h1><p>默认按入院日期从新到旧排列，敏感字段已脱敏</p></div>
+      <div><h1 id="records-heading">住院记录</h1><p>默认按入院日期从新到旧排列</p></div>
       <div className="page-actions">
         <Button kind="primary" size="md" onClick={onImport}>导入 Excel</Button>
         <Button kind="secondary" size="md" onClick={() => void exportResults()} disabled={!onExport || pending || exporting}>
@@ -186,12 +208,13 @@ export function Records({ search, fields, onImport, onExport, onOpenRecord, csrf
       <TextInput id="date-to" labelText="手术日期结束" type="date" value={draft.surgeryDateTo ?? ''}
         onChange={(event) => setDraft({ ...draft, surgeryDateTo: event.target.value || null })} />
       <div className="search-actions">
+      <Button type="button" kind="secondary" size="md" onClick={() => setFilterOpen(true)} disabled={!fields.length}>组合筛选</Button>
       <div className="saved-query-control" ref={savedControl} onBlur={(event) => {
         if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setSavedOpen(false);
       }} onKeyDown={(event) => {
         if (event.key === 'Escape' && savedOpen) { setSavedOpen(false); savedTrigger.current?.focus(); }
       }}>
-        <Button ref={savedTrigger} type="button" kind="secondary" size="md" disabled={!csrf}
+        <Button ref={savedTrigger} type="button" size="md" disabled={!csrf}
           aria-expanded={savedOpen} aria-controls="saved-query-options" onClick={() => void toggleSaved()}>
           常用查询 <span aria-hidden="true" className="saved-caret">▾</span>
         </Button>
@@ -199,14 +222,27 @@ export function Records({ search, fields, onImport, onExport, onOpenRecord, csrf
           {loadingSaved ? <p role="status">正在读取…</p> : saved.length ? <ul>
             {saved.map((item) => <li key={item.id}>
               <button type="button" onClick={() => applySaved(item)} title={item.name}>{item.name}</button>
+              <button type="button" className="saved-query-delete" aria-label={`删除常用查询 ${item.name}`}
+                onClick={() => {
+                  savedTrigger.current?.focus();
+                  setSavedOpen(false);
+                  setSavedMessage('');
+                  setDeleteTarget(item);
+                }}>删除</button>
             </li>)}
           </ul> : <p>暂无已保存的查询</p>}
         </div>}
       </div>
-      <Button type="button" kind="secondary" size="md" onClick={() => setFilterOpen(true)} disabled={!fields.length}>组合筛选</Button>
       <Button size="md" type="submit">查询</Button>
       </div>
     </form>
+    <Modal open={!!deleteTarget} className="filter-modal" size="sm" modalHeading="删除常用查询" danger
+      primaryButtonText={deletingQuery ? '正在删除' : '确认删除'} secondaryButtonText="取消"
+      primaryButtonDisabled={deletingQuery} selectorPrimaryFocus=".cds--btn--secondary"
+      onRequestClose={() => { if (!deletingQuery) setDeleteTarget(undefined); }}
+      onRequestSubmit={() => void deleteSavedQuery()}>
+      <p>确定删除「{deleteTarget?.name}」？</p>
+    </Modal>
     <div className="filter-strip">
       {draft.keyword.trim() && <span className="query-chip">关键字 · {draft.keyword.trim()}</span>}
       {(draft.surgeryDateFrom || draft.surgeryDateTo) && <span className="query-chip">

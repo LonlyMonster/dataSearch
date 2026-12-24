@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 
 from openpyxl.utils.datetime import to_excel
 
+from .fields.columns import EXCLUDED_CONTACT_FIELDS
 from .fields.models import FieldKind
 from .search import NUMBER_KINDS, build_search_query, compare_decimals
 
@@ -141,16 +142,19 @@ def write_workbook(template, target, rows, fields, total):
     with ZipFile(template) as source, ZipFile(target, "w", ZIP_DEFLATED, compresslevel=1) as output:
         before, after = source.read(SHEET).split(b"</sheetData>", 1)
         last = total + 1
-        before = re.sub(rb'<dimension ref="[^"]+"', f'<dimension ref="A1:SH{last}"'.encode(), before, 1)
-        after = re.sub(rb'<autoFilter ref="[^"]+"', f'<autoFilter ref="A1:SH{last}"'.encode(), after, 1)
+        bounds = f"A1:{fields[-1].excel_column}{last}"
+        before = re.sub(rb'<dimension ref="[^"]+"', f'<dimension ref="{bounds}"'.encode(), before, 1)
+        after = re.sub(rb'<autoFilter ref="[^"]+"', f'<autoFilter ref="{bounds}"'.encode(), after, 1)
+        export_fields = [(field, field.alias_of or field.field_code) for field in fields
+                         if field.field_code not in EXCLUDED_CONTACT_FIELDS]
         styles = NumberStyles(source.read(STYLES))
         with output.open(SHEET, "w", force_zip64=True) as sheet:
             sheet.write(before)
             for index, row in enumerate(rows, 2):
                 formats = json.loads(row["cell_formats_json"])
                 cells = [
-                    write_cell(field, value, formats.get(field.field_code, ""), index, styles)
-                    for field in fields if (value := row[field.field_code]) is not None
+                    write_cell(field, value, formats.get(code, ""), index, styles)
+                    for field, code in export_fields if (value := row[code]) is not None
                 ]
                 sheet.write((f'<row r="{index}">' + "".join(cells) + "</row>").encode())
             sheet.write(b"</sheetData>" + after)

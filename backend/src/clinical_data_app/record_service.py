@@ -7,7 +7,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import Field
 
 from .database import Database
-from .fields.columns import GROUP_NAMES
+from .fields.columns import EXCLUDED_CONTACT_FIELDS, GROUP_NAMES, TEMPLATE_COLUMN_COUNT
 from .fields.models import FieldKind
 from .fields.registry import FieldRegistry
 from .imports.staging import json_text
@@ -18,14 +18,14 @@ from .search import RequestModel
 
 class RecordPatch(RequestModel):
     version: int = Field(ge=1)
-    values: dict[str, str | None] = Field(max_length=502)
+    values: dict[str, str | None] = Field(max_length=TEMPLATE_COLUMN_COUNT)
 
 
 def field_info(field):
     return {
         "fieldCode": field.field_code, "displayName": field.display_name, "kind": field.kind,
         "required": field.required, "groupCode": field.group_code,
-        "options": enum_options(field) if field.kind == FieldKind.ENUM else {},
+        "options": enum_options(field) if field.kind == FieldKind.ENUM or field.field_code == "col_005" else {},
     }
 
 
@@ -42,6 +42,10 @@ def changed_record(current, submitted, registry):
     merged = {code: current[code] for code in registry}
     problems = {}
     for code, field in registry.items():
+        if code in EXCLUDED_CONTACT_FIELDS:
+            if code in submitted:
+                problems[code] = "此字段仅保留空白显示"
+            continue
         raw = submitted.get(code, current[code])
         try:
             value = normalize_value(field, raw)
@@ -73,7 +77,7 @@ def save_record(database, registry, record_id, patch):
         old_formats = {code: formats.pop(code, None) for code in changes}
         # Retain the unit of percentages entered as raw Excel fractions.
         for code, (_, value) in changes.items():
-            if value is not None and (old_formats[code] or "").endswith("%"):
+            if registry[code].kind != FieldKind.TEXT and value is not None and (old_formats[code] or "").endswith("%"):
                 formats[code] = "0.################%"
         hospital_no = changes.get("col_013", (None, current["col_013"]))[1]
         assignments = ", ".join(f'"{code}" = ?' for code in changes)
@@ -125,6 +129,7 @@ def history_rows(connection, *, limit, cursor, filters, params):
 
 def records_router(database: Database, registry: FieldRegistry):
     router = APIRouter()
+    registry = {code: field for code, field in registry.items() if field.alias_of is None}
     groups = {
         code: [field for field in registry.values() if field.group_code == code] for code in GROUP_NAMES
     }
@@ -148,7 +153,13 @@ def records_router(database: Database, registry: FieldRegistry):
             row = read_record(connection, record_id)
             formats = json.loads(row["cell_formats_json"])
             return {"version": row["version"], "items": [
-                field_info(field) | {"value": row[field.field_code], "format": formats.get(field.field_code)}
+                field_info(field) | (
+                    {"value": None, "format": None, "readOnly": True}
+                    if field.field_code in EXCLUDED_CONTACT_FIELDS else
+                    {"value": row[field.field_code], "format": (
+                        formats.get(field.field_code) if field.kind != FieldKind.TEXT else None
+                    )}
+                )
                 for field in groups[group_code]
             ]}
 
@@ -206,7 +217,10 @@ def records_router(database: Database, registry: FieldRegistry):
                 raise HTTPException(404, "未找到该记录在此批次的原值")
             original = json.loads(row[0])
             return {"items": [
-                field_info(field) | {"original": original.get(field.field_code)}
+                field_info(field) | {
+                    "original": None if field.field_code in EXCLUDED_CONTACT_FIELDS else original.get(field.field_code),
+                    "readOnly": field.field_code in EXCLUDED_CONTACT_FIELDS,
+                }
                 for field in groups[group_code]
             ]}
 

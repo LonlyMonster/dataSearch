@@ -76,4 +76,15 @@ test('saves a named query and reapplies its conditions from the dropdown', async
   expect(screen.getByRole('button', { name: '移除筛选条件 1' })).toHaveTextContent('体重 大于等于 60.00');
   expect(screen.queryByText(/常用查询 · 手术日查询/)).not.toBeInTheDocument();
   expect(search).toHaveBeenLastCalledWith(expect.objectContaining({ ...entry.conditions, page: 1 }));
+  const request = vi.mocked(api.request);
+  request.mockResolvedValueOnce(Response.json({ items: [entry] }));
+  fireEvent.click(screen.getByRole('button', { name: '常用查询', exact: true }));
+  fireEvent.click(await screen.findByRole('button', { name: '删除常用查询 手术日查询' }));
+  request.mockResolvedValueOnce(new Response(null, { status: 204 }));
+  fireEvent.click(screen.getByRole('button', { name: '确认删除' }));
+  expect(await screen.findByText('已删除「手术日查询」')).toBeInTheDocument();
+  expect(request).toHaveBeenCalledWith('/api/saved-queries/4', {
+    method: 'DELETE', headers: { 'X-CSRF-Token': 'test' },
+  });
+  expect(screen.getByLabelText('全局关键字')).toHaveValue('测试');
 });

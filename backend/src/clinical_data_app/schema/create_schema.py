@@ -1,20 +1,18 @@
 import sqlite3
 
 from clinical_data_app.database import verify_sqlite_version
+from clinical_data_app.fields.columns import TEMPLATE_COLUMN_COUNT
 from clinical_data_app.fields.registry import FieldRegistry
-
-FIELD_CODES = tuple(f"col_{index:03d}" for index in range(1, 503))
-
 
 def create_schema(connection: sqlite3.Connection, registry: FieldRegistry) -> None:
     verify_sqlite_version(connection)
-    if set(registry) != set(FIELD_CODES):
-        raise ValueError("数据库需要完整的 502 列字段字典")
+    if len(registry) != TEMPLATE_COLUMN_COUNT:
+        raise ValueError("数据库需要完整的模板字段字典")
     fields = [
         f'"{code}" TEXT NOT NULL UNIQUE CHECK (length(trim("{code}")) > 0)'
         if code == "col_013"
         else f'"{code}" TEXT'
-        for code in FIELD_CODES
+        for code, field in registry.items() if field.alias_of is None
     ]
     connection.execute(f"""
         CREATE TABLE IF NOT EXISTS records (

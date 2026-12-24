@@ -13,7 +13,7 @@ def migrate(database: Database, registry: FieldRegistry) -> None:
             )
         """)
         versions = {row[0] for row in connection.execute("SELECT version FROM schema_migrations")}
-        if versions - {1, 2, 3}:
+        if versions - {1, 2, 3, 4, 5, 6}:
             raise RuntimeError("数据库包含应用不支持的迁移版本")
         if 1 not in versions:
             create_schema(connection, registry)
@@ -36,3 +36,33 @@ def migrate(database: Database, registry: FieldRegistry) -> None:
                 )
             """)
             connection.execute("INSERT INTO schema_migrations (version) VALUES (3)")
+        if 4 not in versions:
+            existing_columns = {row["name"] for row in connection.execute("PRAGMA table_info(records)")}
+            for code, field in registry.items():
+                if code not in existing_columns and field.alias_of is None:
+                    connection.execute(f'ALTER TABLE records ADD COLUMN "{code}" TEXT')
+            connection.execute("INSERT INTO schema_migrations (version) VALUES (4)")
+        if 5 not in versions:
+            connection.execute("ALTER TABLE saved_queries RENAME TO saved_queries_previous")
+            connection.execute("""
+                CREATE TABLE saved_queries (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL UNIQUE,
+                    conditions_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
+            connection.execute("""
+                INSERT INTO saved_queries (id, name, conditions_json, created_at)
+                SELECT id, name, conditions_json, created_at FROM saved_queries_previous
+            """)
+            connection.execute("DROP TABLE saved_queries_previous")
+            connection.execute("INSERT INTO schema_migrations (version) VALUES (5)")
+        if 6 not in versions:
+            connection.execute("""
+                CREATE TABLE admin_password (
+                    username TEXT PRIMARY KEY,
+                    password_hash TEXT NOT NULL
+                )
+            """)
+            connection.execute("INSERT INTO schema_migrations (version) VALUES (6)")

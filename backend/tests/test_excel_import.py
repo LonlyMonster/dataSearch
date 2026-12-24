@@ -79,6 +79,43 @@ def test_bad_headers_missing_id_and_duplicate_ids_are_reported(tmp_path, registr
     assert result.issues[0].row == 1
 
 
+def test_new_template_aliases_and_followup_mapping(tmp_path, registry):
+    path = tmp_path / "new.xlsx"
+    make_workbook(path, registry, [{"M": "H1", "WA": "H1", "SX": "窦性心律", "TB": "房颤"}])
+    parsed = read_and_validate(path, registry)
+    assert not parsed.issues
+    assert parsed.rows[0].values == {"col_013": "H1", "col_449": "窦性心律", "col_453": "房颤"}
+    assert parsed.rows[0].originals.keys().isdisjoint({code for code, field in registry.items() if field.alias_of})
+
+    make_workbook(path, registry, [{"M": "H1", "WA": "H2"}])
+    parsed = read_and_validate(path, registry)
+    assert [(issue.row, issue.column) for issue in parsed.issues] == [(2, "WA")]
+
+    workbook = load_workbook(path)
+    workbook.active.delete_cols(503, 128)
+    workbook.save(path)
+    workbook.close()
+    parsed = read_and_validate(path, registry)
+    assert parsed.has_errors and not parsed.rows
+
+
+def test_only_selected_fields_require_dates(tmp_path, registry):
+    path = tmp_path / "types.xlsx"
+    row = {"M": "001", "A": "待随访", "LH": "术后第 1 天", "AA": "未测", "E": "自定义手术"}
+    make_workbook(path, registry, [row | {column: "待确认" for column in ("O", "P", "Q", "R", "XC")}])
+    parsed = read_and_validate(path, registry)
+    assert {issue.column for issue in parsed.issues} == {"O", "P", "Q", "R", "XC"}
+    make_workbook(path, registry, [row | {"P": "2026-01-02", "Q": "2026-01-01"}])
+    parsed = read_and_validate(path, registry)
+    assert [(issue.column, issue.reason) for issue in parsed.issues] == [("Q", "日期不得早于A4. 入院日期")]
+    make_workbook(path, registry, [row | {"P": "2026-01-01", "Q": "2026-01-02"}])
+    parsed = read_and_validate(path, registry)
+    assert not parsed.issues
+    assert [parsed.rows[0].values[code] for code in ("col_001", "col_254", "col_027", "col_005")] == [
+        "待随访", "术后第 1 天", "未测", "自定义手术",
+    ]
+
+
 def test_commit_preserves_blank_fields_and_originals_and_requires_warning_confirmation(
     tmp_path, registry
 ):
@@ -87,30 +124,34 @@ def test_commit_preserves_blank_fields_and_originals_and_requires_warning_confir
     coordinator = ImportCoordinator(database, registry, tmp_path / "staging")
     source = tmp_path / "source.xlsx"
     try:
-        make_workbook(source, registry, [{"M": "H1", "AA": 68.2}], warning=True)
+        make_workbook(source, registry, [{"M": "H1", "AA": 68.2}, {"M": "H2"}], warning=True)
         with source.open("rb") as upload:
             job = coordinator.start(source.name, upload)
         preview = wait_for(coordinator, job, "ready")
-        assert (preview.created, preview.warnings) == (1, 1)
+        assert (preview.created, preview.warnings) == (2, 1)
         with pytest.raises(ImportConflict, match="请先确认"):
             coordinator.commit(job.preflightId, False)
         coordinator.commit(job.preflightId, True)
         wait_for(coordinator, job, "committed")
-        make_workbook(source, registry, [{"M": "H1", "B": "补充姓名"}])
+        make_workbook(source, registry, [{"M": "H1", "B": "补充姓名"}, {"M": "H2"}, {"M": "H3", "B": "新增姓名"}])
         with source.open("rb") as upload:
             next_job = coordinator.start(source.name, upload)
-        assert wait_for(coordinator, next_job, "ready").updated == 1
+        preview = wait_for(coordinator, next_job, "ready")
+        assert (preview.created, preview.updated, preview.unchanged) == (1, 1, 1)
         coordinator.commit(next_job.preflightId, False)
         wait_for(coordinator, next_job, "committed")
         with closing(database.connect()) as connection:
-            result = connection.execute("SELECT col_002,col_027,version FROM records").fetchone()
-            assert tuple(result) == ("补充姓名", "68.200", 2)
+            result = connection.execute("SELECT col_002,col_027,version FROM records WHERE col_013='H1'").fetchone()
+            assert tuple(result) == ("补充姓名", "68.2", 2)
             original = connection.execute(
-                "SELECT original_cells_json FROM import_originals ORDER BY batch_id"
+                "SELECT original_cells_json FROM import_originals ORDER BY batch_id,row_number"
             ).fetchall()
-            assert len(original) == 2
+            assert len(original) == 5
             assert json.loads(original[0][0])["col_027"]["raw"] == "68.2"
-            assert connection.execute("SELECT COUNT(*) FROM record_changes").fetchone()[0] == 3
+            changes = connection.execute(
+                "SELECT hospital_no,field_code,old_value,new_value,source FROM record_changes"
+            ).fetchall()
+            assert [tuple(change) for change in changes] == [("H1", "col_002", None, "补充姓名", "import")]
     finally:
         coordinator.close()
 

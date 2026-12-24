@@ -4,7 +4,7 @@ from contextlib import closing
 
 from clinical_data_app.imports.staging import json_text
 from clinical_data_app.search import RequestModel, SearchRequest, build_search_query
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Response
 from pydantic import Field
 
 
@@ -48,5 +48,11 @@ def saved_queries_router(database, registry):
                     raise HTTPException(409, "已有同名常用查询，请换一个名称") from None
                 raise
         return {"id": identifier, "name": name, "conditions": conditions}
+
+    @router.delete("/{query_id:int}", status_code=204)
+    def delete_saved(query_id: int):
+        with database.transaction() as connection:
+            connection.execute("DELETE FROM saved_queries WHERE id = ?", (query_id,))
+        return Response(status_code=204)
 
     return router
