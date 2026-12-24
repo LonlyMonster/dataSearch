@@ -1,0 +1,187 @@
+import { SystemNotification } from './SystemNotification';
+import '@carbon/styles/css/styles.css';
+import './styles.css';
+import { Button, Modal } from '@carbon/react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import { ApiError, downloadResponse, post, request, type Session } from './api';
+import { Login } from './Login';
+import { Imports } from './Imports';
+import { History } from './History';
+import { RecordDetail } from './RecordDetail';
+import { Records, type Search } from './Records';
+
+function App() {
+  const [session, setSession] = useState<Session | null>(null);
+  const [checking, setChecking] = useState(true);
+  const [connectionError, setConnectionError] = useState('');
+  const [page, setPage] = useState('records');
+  const [recordId, setRecordId] = useState<number | null>(null);
+  const dirtyRecord = useRef(false);
+  const [help, setHelp] = useState(false);
+  const [fields, setFields] = useState([]);
+  const [recordsRevision, setRecordsRevision] = useState(0);
+  const expiry = useRef(0);
+  const csrf = session?.csrfToken;
+
+  const applySession = useCallback((data: Session) => {
+    expiry.current = Date.now() + data.remainingMs;
+    setSession(data);
+    setConnectionError('');
+  }, []);
+  const expire = useCallback(() => {
+    setSession(null);
+    setFields([]);
+    setPage('records');
+    setRecordId(null);
+    setHelp(false);
+  }, []);
+  const readSession = useCallback(async () => {
+    applySession(await (await request('/api/session')).json());
+  }, [applySession]);
+
+  useEffect(() => {
+    readSession().catch((error) => {
+      if (!(error instanceof ApiError && error.status === 401)) {
+        setConnectionError('无法连接服务器，请重试。');
+      }
+    }).finally(() => setChecking(false));
+  }, [readSession]);
+
+  useEffect(() => {
+    if (!csrf) return;
+    let disposed = false;
+    let liveRequest = false;
+    let lastActivity = 0;
+    const handleError = (error: unknown) => {
+      if (disposed) return;
+      if (error instanceof ApiError && error.status === 401) expire();
+      else setConnectionError('服务器连接异常。');
+    };
+    async function sync(active: boolean) {
+      if (liveRequest || disposed) return;
+      liveRequest = true;
+      try {
+        const response = active ? await post('/api/session/activity', {}, csrf)
+          : await request('/api/session');
+        const data = await response.json();
+        if (!disposed) applySession(data);
+      } catch (error) {
+        handleError(error);
+        if (Date.now() >= expiry.current && !disposed) expire();
+      } finally {
+        liveRequest = false;
+      }
+    }
+    function markActivity(event: Event) {
+      if (!event.isTrusted || Date.now() - lastActivity < 10_000) return;
+      if (liveRequest) return;
+      lastActivity = Date.now();
+      void sync(true);
+    }
+    async function onVisibility() {
+      if (!document.hidden) await sync(false);
+    }
+    const timer = window.setInterval(() => {
+      if (!document.hidden && Date.now() >= expiry.current) void sync(false);
+    }, 1000);
+    const events = ['pointerdown', 'keydown', 'wheel'];
+    events.forEach((event) => window.addEventListener(event, markActivity, { passive: true }));
+    document.addEventListener('visibilitychange', onVisibility);
+    request('/api/fields').then((response) => response.json()).then((data) => {
+      if (!disposed) setFields(data.items);
+    }).catch(handleError);
+    return () => {
+      disposed = true;
+      window.clearInterval(timer);
+      events.forEach((event) => window.removeEventListener(event, markActivity));
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [csrf, applySession, expire]);
+
+  const search = useCallback(async (query: Search) => {
+    try {
+      return await (await post('/api/records/search', query, csrf)).json();
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) expire();
+      throw error;
+    }
+  }, [csrf, expire]);
+  const refreshRecords = useCallback(() => setRecordsRevision((value) => value + 1), []);
+  const onExpired = useCallback((error: unknown) => {
+    if (error instanceof ApiError && error.status === 401) expire();
+  }, [expire]);
+  const exportRecords = useCallback(async (query: Search) => {
+    try {
+      await downloadResponse(await post('/api/exports', query, csrf), '住院数据.xlsx');
+    } catch (error) {
+      onExpired(error);
+      throw error;
+    }
+  }, [csrf, onExpired]);
+  const onDirty = useCallback((dirty: boolean) => { dirtyRecord.current = dirty; }, []);
+  const allowLeave = () => !dirtyRecord.current || window.confirm('有未保存的修改，确认离开吗？');
+  function navigate(next: string) {
+    if (!allowLeave()) return;
+    setRecordId(null);
+    setPage(next);
+  }
+  useEffect(() => {
+    const confirmUnload = (event: BeforeUnloadEvent) => {
+      if (dirtyRecord.current) {
+        event.preventDefault();
+        event.returnValue = '';
+      }
+    };
+    window.addEventListener('beforeunload', confirmUnload);
+    return () => window.removeEventListener('beforeunload', confirmUnload);
+  }, []);
+
+  async function logout() {
+    if (!allowLeave()) return;
+    try {
+      await post('/api/auth/logout', {}, csrf);
+      expire();
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) expire();
+      else setConnectionError('退出请求失败，请重试。');
+    }
+  }
+
+  return <>
+    <header className="topbar">
+      <strong>临床数据工作台</strong>
+      {session && <div className="top-actions">
+        <Button kind="ghost" size="sm" onClick={() => setHelp(true)}>使用说明</Button>
+        <Button kind="ghost" size="sm" onClick={() => void logout()}>退出</Button>
+      </div>}
+    </header>
+    {connectionError && <SystemNotification kind="error" title={connectionError} />}
+    {checking ? <p className="loading-session">正在检查会话…</p> : !session ? <Login onLogin={readSession} /> :
+      <div className={page === 'records' && recordId !== null ? 'workspace workspace--record-detail' : 'workspace'}>
+        <aside><nav aria-label="工作区">
+          {[['records', '住院记录'], ['imports', '导入 Excel'], ['history', '修改历史']].map(([key, text]) =>
+            <button type="button" key={key} aria-current={page === key ? 'page' : undefined} onClick={() => navigate(key)}>{text}</button>)}
+        </nav></aside>
+        <main>
+          <div hidden={page !== 'records' || recordId !== null}><Records search={search} fields={fields} revision={recordsRevision}
+            csrf={session.csrfToken} onExpired={onExpired}
+            onImport={() => navigate('imports')} onOpenRecord={setRecordId} onExport={exportRecords} /></div>
+          {page === 'records' && recordId !== null && <RecordDetail key={recordId} id={recordId} csrf={session.csrfToken}
+            onBack={() => navigate('records')} onSaved={refreshRecords} onDirty={onDirty} onExpired={onExpired} />}
+          <div hidden={page !== 'imports'}><Imports csrf={session.csrfToken} onCommitted={refreshRecords} onExpired={onExpired} /></div>
+          {page === 'history' && <History key={recordsRevision} revision={recordsRevision} onExpired={onExpired} />}
+        </main>
+      </div>}
+    <Modal className="help-modal" passiveModal open={help} modalHeading="使用说明" onRequestClose={() => setHelp(false)}>
+      <div className="help-copy">
+        <section><h3>查询住院记录</h3><p>输入姓名、住院号或手术名称，也可选择日期范围并添加组合条件，然后点击「查询」。表格左下角显示结果总数，右侧可翻页。连接中断后，请重新查询确认结果。</p></section>
+        <section><h3>保存常用查询</h3><p>填写条件后，点击「另存为常用查询」并命名。下次从「常用查询」选择名称，系统会填入原条件并立即查询。</p></section>
+        <section><h3>编辑记录与查看历史</h3><p>点开一条住院记录，按分组填写后点击「保存修改」。可按导入批次查看原值，也可在右侧核对该记录的修改历史。</p></section>
+        <section><h3>导入与导出 Excel</h3><p>从左侧「导入 Excel」下载模板并上传数据。查看预检结果并修正问题后再确认导入。在住院记录页点击「导出 Excel」可下载当前查询的全部结果。清除条件后可导出全部记录。</p></section>
+      </div>
+    </Modal>
+  </>;
+}
+
+createRoot(document.getElementById('root')!).render(<App />);

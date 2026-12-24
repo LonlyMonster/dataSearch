@@ -1,0 +1,1039 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>临床数据工作台 UI 设计复核</title>
+  <style>
+    :root {
+      --bg: #f4f4f4;
+      --surface: #ffffff;
+      --surface-soft: #f8f8f8;
+      --ink: #161616;
+      --ink-2: #525252;
+      --ink-3: #6f6f6f;
+      --border: #e0e0e0;
+      --border-strong: #8d8d8d;
+      --accent: #0f62fe;
+      --accent-dark: #0043ce;
+      --focus: #0f62fe;
+      --danger: #da1e28;
+      --warning: #f1c21b;
+      --success: #198038;
+      --header: #161616;
+      --radius: 0px;
+    }
+
+    * { box-sizing: border-box; }
+    html { background: #e8e8e8; }
+    body {
+      margin: 0;
+      min-width: 1120px;
+      color: var(--ink);
+      background: #e8e8e8;
+      font-family: "IBM Plex Sans", "PingFang SC", "Microsoft YaHei", Arial, sans-serif;
+      font-size: 14px;
+      line-height: 1.4;
+    }
+
+    button, input { font: inherit; }
+    button { cursor: pointer; }
+
+    .review-bar {
+      height: 68px;
+      padding: 0 28px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: #ffffff;
+      border-bottom: 1px solid #c6c6c6;
+    }
+
+    .review-title {
+      display: flex;
+      align-items: baseline;
+      gap: 14px;
+    }
+
+    .review-title h1 {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 600;
+      letter-spacing: -0.2px;
+    }
+
+    .review-title p {
+      margin: 0;
+      color: var(--ink-2);
+      font-size: 13px;
+    }
+
+    .view-switch {
+      display: flex;
+      border: 1px solid var(--border-strong);
+    }
+
+    .view-switch button {
+      min-width: 98px;
+      height: 36px;
+      padding: 0 14px;
+      color: var(--ink);
+      background: #ffffff;
+      border: 0;
+      border-right: 1px solid var(--border-strong);
+    }
+
+    .view-switch button:last-child { border-right: 0; }
+    .view-switch button.active {
+      color: #ffffff;
+      background: var(--ink);
+    }
+
+    .canvas {
+      padding: 24px 28px 28px;
+    }
+
+    .app {
+      height: 720px;
+      overflow: hidden;
+      background: var(--surface);
+      border: 1px solid #a8a8a8;
+    }
+
+    .app-header {
+      height: 48px;
+      display: grid;
+      grid-template-columns: 192px 1fr auto;
+      align-items: center;
+      color: #f4f4f4;
+      background: var(--header);
+    }
+
+    .brand {
+      height: 48px;
+      display: flex;
+      align-items: center;
+      padding: 0 16px;
+      font-weight: 600;
+      letter-spacing: 0.2px;
+      border-right: 1px solid #393939;
+    }
+
+    .header-context {
+      padding-left: 20px;
+      color: #c6c6c6;
+      font-size: 12px;
+    }
+
+    #guide-open { background:transparent; height:48px; padding:0 20px; color:white; border:0; border-left:1px solid #393939; cursor:pointer }
+    #guide-open:hover { background:#393939 }
+    #guide { margin:auto; padding:0; width:min(580px,92vw); max-height:85vh; border:none; background:white; color:#161616 }
+    #guide::backdrop { background:rgba(22,22,22,.55) }
+    #guide form { position:sticky; top:0; display:flex; justify-content:space-between; align-items:center; padding:12px 22px; background:#f4f4f4 }
+    #guide h2 { font-size:20px; margin:0 }
+    #guide article { padding:20px 24px; font-size:14px; line-height:1.7 }
+    #guide h3 { margin:16px 0 4px; font-size:15px }
+    #guide p { margin:0 }
+    .app-body {
+      height: calc(100% - 48px);
+      display: grid;
+      grid-template-columns: 192px 1fr;
+    }
+
+    .sidebar {
+      background: #f4f4f4;
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+    }
+
+    .nav-group-label {
+      padding: 18px 16px 8px;
+      color: var(--ink-3);
+      font-size: 11px;
+      letter-spacing: 0.4px;
+    }
+
+    .nav-item {
+      min-height: 42px;
+      padding: 0 16px;
+      display: flex;
+      align-items: center;
+      color: var(--ink);
+      background: transparent;
+      border: 0;
+      border-left: 4px solid transparent;
+      text-align: left;
+    }
+
+    .nav-item.active {
+      color: var(--accent-dark);
+      background: #e5e5e5;
+      border-left-color: var(--accent);
+      font-weight: 600;
+    }
+
+    .local-status {
+      margin-top: auto;
+      padding: 14px 16px 16px;
+      color: var(--ink-2);
+      border-top: 1px solid var(--border);
+      font-size: 12px;
+    }
+
+    .local-status strong {
+      display: block;
+      color: var(--ink);
+      font-weight: 500;
+      margin-bottom: 3px;
+    }
+
+    .main {
+      min-width: 0;
+      overflow: auto;
+      background: var(--surface);
+    }
+
+    .screen { display: none; min-height: 100%; }
+    .screen.active { display: block; }
+
+    .page-head {
+      min-height: 96px;
+      padding: 18px 24px 16px;
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .page-head h2 {
+      margin: 0 0 5px;
+      font-size: 26px;
+      line-height: 1.1;
+      font-weight: 400;
+      letter-spacing: -0.5px;
+    }
+
+    .page-head p {
+      margin: 0;
+      color: var(--ink-2);
+      font-size: 12px;
+    }
+
+    .button {
+      min-height: 40px;
+      padding: 0 16px;
+      border: 1px solid var(--ink);
+      border-radius: var(--radius);
+      background: #ffffff;
+      color: var(--ink);
+      white-space: nowrap;
+    }
+
+    .button.primary {
+      border-color: var(--accent);
+      background: var(--accent);
+      color: #ffffff;
+    }
+
+    .button.primary:hover { background: var(--accent-dark); }
+
+    .page-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .button.secondary {
+      background: #393939;
+      border-color: #393939;
+      color: #ffffff;
+    }
+
+    .button.secondary:hover {
+      background: #4c4c4c;
+      border-color: #4c4c4c;
+    }
+
+    .button.ghost {
+      border-color: transparent;
+      color: var(--accent-dark);
+      background: transparent;
+    }
+
+    .button:active { transform: translateY(1px); }
+    .button:focus-visible, input:focus-visible {
+      outline: 2px solid var(--focus);
+      outline-offset: -2px;
+    }
+
+    .toolbar {
+      min-height: 88px;
+      padding: 14px 24px;
+      display: grid;
+      grid-template-columns: minmax(300px, 1.4fr) 168px 168px auto auto;
+      gap: 8px;
+      align-items: end;
+      background: var(--surface-soft);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .field label {
+      display: block;
+      margin: 0 0 5px;
+      color: var(--ink-2);
+      font-size: 12px;
+    }
+
+    .field input, .select-like {
+      width: 100%;
+      height: 40px;
+      padding: 0 12px;
+      color: var(--ink);
+      background: #ffffff;
+      border: 0;
+      border-bottom: 1px solid var(--border-strong);
+      border-radius: var(--radius);
+    }
+
+    .field input::placeholder { color: #6f6f6f; }
+
+    .active-filters {
+      min-height: 43px;
+      padding: 8px 24px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      border-bottom: 1px solid var(--border);
+      background: #ffffff;
+      font-size: 12px;
+    }
+
+    .filter-token {
+      height: 26px;
+      padding: 0 9px;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      color: #0043ce;
+      background: #edf5ff;
+      border-left: 2px solid var(--accent);
+    }
+
+    .filter-token b { font-weight: 400; color: var(--ink); }
+
+    .table-wrap { overflow: hidden; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      table-layout: fixed;
+    }
+
+    th {
+      height: 42px;
+      padding: 0 12px;
+      color: var(--ink);
+      background: #e0e0e0;
+      border-right: 1px solid #c6c6c6;
+      text-align: left;
+      font-size: 12px;
+      font-weight: 600;
+    }
+
+    td {
+      height: 49px;
+      padding: 0 12px;
+      color: var(--ink);
+      border-bottom: 1px solid var(--border);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-size: 13px;
+    }
+
+    tr:hover td { background: #f4f4f4; }
+    td.mono, th.mono {
+      font-family: "IBM Plex Mono", "SFMono-Regular", Consolas, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .result-tag {
+      display: inline-flex;
+      min-height: 24px;
+      padding: 3px 8px;
+      align-items: center;
+      background: #defbe6;
+      color: #0e6027;
+      font-size: 12px;
+    }
+
+    .result-tag.attention {
+      background: #fff1f1;
+      color: #a2191f;
+    }
+
+    .result-tag.pending {
+      background: #f2f4f8;
+      color: #525252;
+    }
+
+    .pagination {
+      height: 45px;
+      padding: 0 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+      color: var(--ink-2);
+      border-top: 1px solid var(--border);
+      font-size: 12px;
+    }
+
+    .result-count {
+      color: var(--ink);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .pagination-controls {
+      display: flex;
+      align-items: baseline;
+      gap: 20px;
+    }
+
+    .detail-layout {
+      display: grid;
+      grid-template-columns: 208px minmax(540px, 1fr) 260px;
+      min-height: 526px;
+    }
+
+    .section-index {
+      padding: 10px 0;
+      background: var(--surface-soft);
+      border-right: 1px solid var(--border);
+    }
+
+    .section-index button {
+      width: 100%;
+      min-height: 34px;
+      padding: 0 14px;
+      color: var(--ink-2);
+      background: transparent;
+      border: 0;
+      border-left: 3px solid transparent;
+      text-align: left;
+      font-size: 12px;
+    }
+
+    .section-index button.active {
+      color: var(--ink);
+      background: #e8e8e8;
+      border-left-color: var(--accent);
+      font-weight: 600;
+    }
+
+    .edit-form {
+      padding: 20px 24px 88px;
+      border-right: 1px solid var(--border);
+    }
+
+    .edit-form h3 {
+      margin: 0 0 18px;
+      font-size: 18px;
+      font-weight: 500;
+    }
+
+    .form-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 18px 16px;
+    }
+
+    .form-grid .field.changed {
+      padding-left: 10px;
+      border-left: 3px solid var(--accent);
+    }
+
+    .field-note {
+      display: block;
+      margin-top: 4px;
+      color: var(--ink-3);
+      font-size: 11px;
+    }
+
+    .history {
+      padding: 18px 16px;
+      background: #ffffff;
+    }
+
+    .history h3 {
+      margin: 0 0 14px;
+      font-size: 14px;
+      font-weight: 600;
+    }
+
+    .history-entry {
+      padding: 10px 0;
+      border-bottom: 1px solid var(--border);
+      font-size: 12px;
+    }
+
+    .history-entry b {
+      display: block;
+      margin-bottom: 4px;
+      font-weight: 600;
+    }
+
+    .history-entry span { color: var(--ink-2); }
+    .save-bar {
+      position: absolute;
+      right: 260px;
+      bottom: 0;
+      left: 208px;
+      min-height: 64px;
+      padding: 12px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: #ffffff;
+      border-top: 1px solid var(--border-strong);
+    }
+
+    .detail-screen-inner { position: relative; }
+
+    .import-layout {
+      padding: 22px 24px;
+      display: grid;
+      grid-template-columns: minmax(510px, 1.2fr) minmax(360px, 0.8fr);
+      gap: 24px;
+    }
+
+    .import-zone {
+      min-height: 116px;
+      padding: 22px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: #f4f4f4;
+      border: 1px dashed var(--border-strong);
+    }
+
+    .import-zone h3 {
+      margin: 0 0 5px;
+      font-size: 16px;
+      font-weight: 500;
+    }
+
+    .import-zone p {
+      margin: 0;
+      color: var(--ink-2);
+      font-size: 12px;
+    }
+
+    .validation {
+      margin-top: 18px;
+      border-top: 1px solid var(--border-strong);
+    }
+
+    .validation-row {
+      min-height: 48px;
+      padding: 8px 0;
+      display: grid;
+      grid-template-columns: 120px 1fr 88px;
+      gap: 12px;
+      align-items: center;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .validation-row b { font-weight: 500; }
+    .validation-row span { color: var(--ink-2); font-size: 12px; }
+    .result-ok { color: var(--success) !important; text-align: right; }
+    .result-bad { color: var(--danger) !important; text-align: right; }
+
+    .summary-panel {
+      border-top: 4px solid var(--accent);
+      background: #f4f4f4;
+      padding: 18px;
+      align-self: start;
+    }
+
+    .summary-panel h3 {
+      margin: 0 0 16px;
+      font-size: 17px;
+      font-weight: 500;
+    }
+
+    .summary-number {
+      padding: 13px 0;
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      border-bottom: 1px solid #c6c6c6;
+    }
+
+    .summary-number b {
+      font-family: "IBM Plex Mono", "SFMono-Regular", Consolas, monospace;
+      font-size: 23px;
+      font-weight: 400;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .message-error {
+      margin-top: 16px;
+      padding: 12px;
+      color: #750e13;
+      background: #fff1f1;
+      border-left: 4px solid var(--danger);
+      font-size: 12px;
+    }
+
+    .design-notes {
+      margin-top: 18px;
+      display: grid;
+      grid-template-columns: 1.15fr 0.85fr;
+      gap: 18px;
+    }
+
+    .note-panel {
+      padding: 18px 20px;
+      background: #ffffff;
+      border-top: 3px solid var(--ink);
+    }
+
+    .note-panel h3 {
+      margin: 0 0 12px;
+      font-size: 15px;
+      font-weight: 600;
+    }
+
+    .note-panel ul {
+      margin: 0;
+      padding-left: 18px;
+      color: var(--ink-2);
+      columns: 2;
+      column-gap: 30px;
+    }
+
+    .note-panel li { margin-bottom: 7px; break-inside: avoid; }
+
+    .decision-panel {
+      padding: 18px 20px;
+      background: #161616;
+      color: #f4f4f4;
+    }
+
+    .decision-panel h3 {
+      margin: 0 0 12px;
+      font-size: 15px;
+      font-weight: 600;
+    }
+
+    .decision-options {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    .decision {
+      min-height: 64px;
+      padding: 11px 12px;
+      color: #f4f4f4;
+      background: #262626;
+      border: 1px solid #6f6f6f;
+      text-align: left;
+    }
+
+    .decision strong {
+      display: block;
+      margin-bottom: 4px;
+      font-size: 13px;
+    }
+
+    .decision span {
+      color: #c6c6c6;
+      font-size: 11px;
+    }
+
+    .decision:hover, .decision.selected {
+      border-color: #78a9ff;
+      box-shadow: inset 4px 0 0 var(--accent);
+    }
+
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { scroll-behavior: auto !important; transition: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <header class="review-bar">
+    <div class="review-title">
+      <h1>临床数据工作台</h1>
+      <p>Taste 重设计提案，Carbon 企业数据界面</p>
+    </div>
+    <nav class="view-switch" aria-label="设计稿视图">
+      <button class="active" data-view="list">数据检索</button>
+      <button data-view="detail">详情编辑</button>
+      <button data-view="import">导入校验</button>
+    </nav>
+  </header>
+
+  <main class="canvas">
+    <section class="app" aria-label="临床数据工作台设计稿">
+      <header class="app-header">
+        <div class="brand">临床数据工作台</div>
+        <div aria-hidden="true"></div>
+        <button type="button" id="guide-open" aria-haspopup="dialog" aria-controls="guide">使用说明</button>
+      </header>
+
+      <div class="app-body">
+        <aside class="sidebar">
+          <div class="nav-group-label">工作区</div>
+          <button class="nav-item active">住院记录</button>
+          <button class="nav-item">导入 Excel</button>
+          <button class="nav-item">修改历史</button>
+          <div class="local-status">
+            <strong>服务器连接正常</strong>
+            HTTPS 域名访问 · 示例
+          </div>
+        </aside>
+
+        <section class="main">
+          <div id="screen-list" class="screen active">
+            <header class="page-head">
+              <div>
+                <h2>住院记录</h2>
+                <p>默认按入院日期从新到旧排列，敏感字段已脱敏</p>
+              </div>
+              <div class="page-actions">
+                <button class="button primary" type="button">导入 Excel</button>
+                <button class="button secondary" type="button">导出 Excel</button>
+              </div>
+            </header>
+
+            <div class="toolbar">
+              <div class="field">
+                <label for="global-search">全局关键字</label>
+                <input id="global-search" placeholder="住院号、姓名、手术名称">
+              </div>
+              <div class="field">
+                <label for="date-start">手术日期开始</label>
+                <input id="date-start" value="2025-01-01">
+              </div>
+              <div class="field">
+                <label for="date-end">手术日期结束</label>
+                <input id="date-end" value="2025-12-31">
+              </div>
+              <button class="button">组合筛选</button>
+              <button class="button primary">查询</button>
+            </div>
+
+            <div class="active-filters">
+              <span>已应用 3 项条件</span>
+              <span class="filter-token">手术种类 <b>瓣膜手术</b></span>
+              <span class="filter-token">术前心电图 <b>房颤</b></span>
+              <button class="button ghost">清除全部</button>
+            </div>
+
+            <div class="table-wrap">
+              <table>
+                <colgroup>
+                  <col style="width:11%">
+                  <col style="width:14%">
+                  <col style="width:18%">
+                  <col style="width:14%">
+                  <col style="width:14%">
+                  <col style="width:14%">
+                  <col style="width:15%">
+                </colgroup>
+                <thead>
+                  <tr>
+                    <th>姓名</th>
+                    <th class="mono">住院号</th>
+                    <th>手术种类</th>
+                    <th>术前心电图</th>
+                    <th>术后随访 1 月</th>
+                    <th>术后随访 3 月</th>
+                    <th>术后随访 6 月</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>李*</td>
+                    <td class="mono">2025****81</td>
+                    <td>瓣膜置换</td>
+                    <td><span class="result-tag attention">房颤</span></td>
+                    <td><span class="result-tag">窦性心律</span></td>
+                    <td><span class="result-tag">窦性心律</span></td>
+                    <td><span class="result-tag pending">待随访</span></td>
+                  </tr>
+                  <tr>
+                    <td>周*</td>
+                    <td class="mono">2025****46</td>
+                    <td>冠脉搭桥</td>
+                    <td><span class="result-tag">窦性心律</span></td>
+                    <td><span class="result-tag">窦性心律</span></td>
+                    <td><span class="result-tag pending">待随访</span></td>
+                    <td><span class="result-tag pending">待随访</span></td>
+                  </tr>
+                  <tr>
+                    <td>陈*</td>
+                    <td class="mono">2025****13</td>
+                    <td>瓣膜成形</td>
+                    <td><span class="result-tag attention">房颤</span></td>
+                    <td><span class="result-tag attention">房颤</span></td>
+                    <td><span class="result-tag">窦性心律</span></td>
+                    <td><span class="result-tag pending">待随访</span></td>
+                  </tr>
+                  <tr>
+                    <td>王*</td>
+                    <td class="mono">2025****77</td>
+                    <td>先心矫治</td>
+                    <td><span class="result-tag">窦性心律</span></td>
+                    <td><span class="result-tag">窦性心律</span></td>
+                    <td><span class="result-tag">窦性心律</span></td>
+                    <td><span class="result-tag">窦性心律</span></td>
+                  </tr>
+                  <tr>
+                    <td>赵*</td>
+                    <td class="mono">2025****02</td>
+                    <td>主动脉手术</td>
+                    <td><span class="result-tag">窦性心律</span></td>
+                    <td><span class="result-tag pending">待随访</span></td>
+                    <td><span class="result-tag pending">待随访</span></td>
+                    <td><span class="result-tag pending">待随访</span></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <footer class="pagination">
+              <span class="result-count"><strong>128</strong> 条结果</span>
+              <div class="pagination-controls">
+                <span>每页 20 条</span>
+                <span>1-20 / 128</span>
+                <span>上一页&nbsp;&nbsp;&nbsp;下一页</span>
+              </div>
+            </footer>
+          </div>
+
+          <div id="screen-detail" class="screen">
+            <header class="page-head">
+              <div>
+                <h2>李* <span style="font-size:14px;color:#525252;font-family:'IBM Plex Mono',monospace">2025****81</span></h2>
+                <p>最后更新于 2026-07-28 14:32，当前有 2 项未保存修改</p>
+              </div>
+              <button class="button">返回记录列表</button>
+            </header>
+
+            <div class="detail-screen-inner">
+              <div class="detail-layout">
+                <nav class="section-index" aria-label="记录字段分组">
+                  <button class="active">患者基本信息</button>
+                  <button>住院信息</button>
+                  <button>危险因素</button>
+                  <button>病史与术前状态</button>
+                  <button>术前检验</button>
+                  <button>术后检验</button>
+                  <button>术前超声</button>
+                  <button>术后超声</button>
+                  <button>影像与血管评估</button>
+                  <button>手术基本信息</button>
+                  <button>冠脉搭桥</button>
+                  <button>瓣膜手术</button>
+                  <button>其他手术</button>
+                  <button>围术期恢复</button>
+                  <button>术前用药</button>
+                  <button>出院用药</button>
+                  <button>心电图与随访</button>
+                  <button>文档管理</button>
+                </nav>
+
+                <form class="edit-form">
+                  <h3>患者基本信息</h3>
+                  <div class="form-grid">
+                    <div class="field">
+                      <label for="patient-name">姓名</label>
+                      <input id="patient-name" value="李某">
+                    </div>
+                    <div class="field">
+                      <label for="hospital-no">住院号</label>
+                      <input id="hospital-no" value="2025****81">
+                      <span class="field-note">唯一编号，不可与其他记录重复</span>
+                    </div>
+                    <div class="field changed">
+                      <label for="age">年龄</label>
+                      <input id="age" value="67">
+                      <span class="field-note">已修改，原值 66</span>
+                    </div>
+                    <div class="field">
+                      <label for="gender">性别</label>
+                      <div id="gender" class="select-like" style="display:flex;align-items:center">男</div>
+                    </div>
+                    <div class="field changed">
+                      <label for="height">身高 (cm)</label>
+                      <input id="height" value="171.5">
+                      <span class="field-note">数值字段，支持小数</span>
+                    </div>
+                    <div class="field">
+                      <label for="weight">体重 (kg)</label>
+                      <input id="weight" value="68.2">
+                      <span class="field-note">数值字段，支持小数</span>
+                    </div>
+                  </div>
+                </form>
+
+                <aside class="history">
+                  <h3>本条记录修改历史</h3>
+                  <div class="history-entry">
+                    <b>术前心电图</b>
+                    <span>窦性心律 改为 房颤<br>2026-07-28 14:32</span>
+                  </div>
+                  <div class="history-entry">
+                    <b>体重</b>
+                    <span>67.8 改为 68.2<br>2026-07-26 09:18</span>
+                  </div>
+                  <div class="history-entry">
+                    <b>数据来源</b>
+                    <span>Excel 导入更新<br>2026-07-25 16:04</span>
+                  </div>
+                </aside>
+              </div>
+
+              <div class="save-bar">
+                <span style="color:#525252;font-size:12px">保存前校验全部 502 个字段，错误会定位到对应分组</span>
+                <div>
+                  <button class="button">放弃修改</button>
+                  <button class="button primary">保存记录</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div id="screen-import" class="screen">
+            <header class="page-head">
+              <div>
+                <h2>导入 Excel</h2>
+                <p>仅接收与原模板一致的 Sheet1，写入前先完成全部校验</p>
+              </div>
+              <button class="button">下载导入模板</button>
+            </header>
+
+            <div class="import-layout">
+              <div>
+                <div class="import-zone">
+                  <div>
+                    <h3>项目_202607.xlsx</h3>
+                    <p>502 列，1,286 行，文件大小 8.4 MB</p>
+                  </div>
+                  <button class="button">重新选择</button>
+                </div>
+
+                <div class="validation">
+                  <div class="validation-row">
+                    <b>工作表</b>
+                    <span>只读取 Sheet1</span>
+                    <span class="result-ok">通过</span>
+                  </div>
+                  <div class="validation-row">
+                    <b>表头与列顺序</b>
+                    <span>502 列与标准模板一致</span>
+                    <span class="result-ok">通过</span>
+                  </div>
+                  <div class="validation-row">
+                    <b>唯一编号</b>
+                    <span>发现 2 个重复住院号</span>
+                    <span class="result-bad">阻止导入</span>
+                  </div>
+                  <div class="validation-row">
+                    <b>字段类型</b>
+                    <span>224 个数值字段，14 个日期字段</span>
+                    <span class="result-bad">3 个错误</span>
+                  </div>
+                </div>
+
+                <div class="message-error">
+                  当前文件存在 5 个硬错误，尚未写入任何数据。请下载错误清单并修正 Excel 后重新导入。
+                </div>
+              </div>
+
+              <aside class="summary-panel">
+                <h3>导入预检结果</h3>
+                <div class="summary-number"><span>新增</span><b>184</b></div>
+                <div class="summary-number"><span>更新</span><b>1,037</b></div>
+                <div class="summary-number"><span>无变化</span><b>60</b></div>
+                <div class="summary-number"><span>硬错误</span><b style="color:#a2191f">5</b></div>
+                <p style="margin:14px 0;color:#525252;font-size:12px">空白单元格不会覆盖数据库中的已有非空值。</p>
+                <button class="button" style="width:100%;margin-bottom:8px">下载错误清单</button>
+                <button class="button primary" style="width:100%" disabled>确认导入</button>
+              </aside>
+            </div>
+          </div>
+        </section>
+      </div>
+    </section>
+
+    <section class="design-notes">
+      <div class="note-panel">
+        <h3>本次重设计的核心变化</h3>
+        <ul>
+          <li>采用浅色单主题与单一蓝色强调色</li>
+          <li>取消圆角卡片堆叠、渐变和装饰性阴影</li>
+          <li>默认列表只展示 7 个核心字段</li>
+          <li>502 字段按 18 组进入完整编辑页</li>
+          <li>所有数字使用等宽字体和对齐数字</li>
+          <li>编辑改动、警告和错误均在原位置呈现</li>
+          <li>仅使用反馈型微交互，不做自动动画</li>
+          <li>正式开发统一使用官方 Carbon 组件</li>
+        </ul>
+      </div>
+
+      <div class="decision-panel"><h3>服务器版预览</h3><p>用户通过 HTTPS 域名访问远端服务。桌面验收覆盖 Windows 上的 Chrome、Firefox、Edge 和 Mac 上的 Safari。顶部标签可切换示例画面。此处仅供回看，不会导入或保存数据。请在对话中确认本次调整。</p></div></section>
+  </main>
+
+  <dialog id="guide" aria-labelledby="guide-title">
+    <form method="dialog"><h2 id="guide-title">使用说明</h2><button class="button" autofocus>关闭</button></form>
+    <article>
+      <p>当前为界面预览。顶部三个标签可切换示例，以下操作适用于正式系统。</p>
+      <h3>批量导入 Excel</h3>
+      <p>在“导入 Excel”下载模板，从 Sheet1 第二行开始填写，每次住院一行。保留 502 列表头和顺序。住院号必填，同一文件内不能重复。</p>
+      <h3>核对预检结果</h3>
+      <p>已有住院号会更新，空白单元格保留原值。出现硬错误时整批不写入，请下载错误清单，按行列修正后重新上传。核对新增、更新和警告后再确认导入。</p>
+      <h3>原始数据与小数位</h3>
+      <p>每次成功导入的原值只读保留。修改只影响当前版本。原表中的 68.200 仍显示为 68.200，末尾的零也会保留。</p>
+      <h3>查询与筛选</h3>
+      <p>在“住院记录”输入姓名、住院号或手术关键词，可同时限定手术日期范围和其他条件。没有结果时，先清除筛选再试。</p>
+      <h3>补充或修改</h3>
+      <p>点击记录进入详情，在左侧选择分组，修改后整条保存。要清空非必填值，请在详情中删除该值并保存。可在“修改历史”核对变更。</p>
+      <h3>导出 Excel</h3>
+      <p>导出包含当前筛选结果的全部 502 列。要导出全部记录，请先清除关键词和筛选条件。下载文件含患者信息，请妥善保管。</p>
+      <h3>连接中断</h3>
+      <p>恢复连接后，先查看导入记录或修改历史，确认上次操作是否已保存，再决定是否重试。</p>
+    </article>
+  </dialog>
+  <script>
+    document.getElementById("guide-open").addEventListener("click", () => document.getElementById("guide").showModal());
+    const viewButtons = document.querySelectorAll("[data-view]");
+    const screens = document.querySelectorAll(".screen");
+
+    viewButtons.forEach((button) => {
+      button.addEventListener("click", () => {
+        viewButtons.forEach((item) => item.classList.remove("active"));
+        screens.forEach((screen) => screen.classList.remove("active"));
+        button.classList.add("active");
+        document.getElementById(`screen-${button.dataset.view}`).classList.add("active");
+      });
+    });
+  </script>
+</body>
+</html>
