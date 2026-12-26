@@ -61,7 +61,7 @@ assert sum(len(columns) for columns in GROUP_COLUMNS.values()) == 502
 GROUP_NAMES = {
     "patient_basic": "患者基本信息",
     "hospitalization": "住院信息",
-    "risk_factors": "危险因素",
+    "risk_factors": "既往疾病史",
     "history_preop": "病史与术前状态",
     "preop_labs": "术前检验",
     "postop_labs": "术后检验",

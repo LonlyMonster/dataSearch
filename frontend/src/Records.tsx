@@ -1,4 +1,5 @@
 import { SystemNotification } from './SystemNotification';
+import { ExportSettings } from './ExportSettings';
 import {
   Button, Modal, MultiSelect, Select, SelectItem, Table, TableBody, TableCell,
   TableHead, TableHeader, TableRow, TextInput,
@@ -16,6 +17,7 @@ export type Search = {
 };
 type Row = { id: number; version: number; values: Record<string, string | null> };
 export type SearchResult = { items: Row[]; total: number };
+export type ExportQuery = Search & { fieldCodes?: string[] };
 type SavedQuery = { id: number; name: string; conditions: Omit<Search, 'page' | 'pageSize'> };
 const initial: Search = {
   keyword: '', surgeryDateFrom: null, surgeryDateTo: null, filters: [],
@@ -26,9 +28,17 @@ const columns = [
   ['col_002', '姓名'], ['col_013', '住院号'], ['col_005', '手术种类'], ['col_449', '术前心电图'],
   ['col_453', '术后随访心电图（1个月）'], ['col_457', '术后随访心电图（3个月）'],
   ['col_461', '术后随访心电图（6个月）'],
-].map(([id, label]) => column.accessor((row) => row.values[id], {
-  id, header: label, cell: (cell) => <span title={cell.getValue() ?? undefined}>{cell.getValue() ?? '—'}</span>,
-}));
+].map(([id, label]) => {
+  const qualifierStart = label.indexOf('（');
+  return column.accessor((row) => row.values[id], {
+    id,
+    header: qualifierStart === -1 ? label : () => <>
+      {label.slice(0, qualifierStart)}<wbr />
+      <span className="sort-heading-qualifier">{label.slice(qualifierStart)}</span>
+    </>,
+    cell: (cell) => <span title={cell.getValue() ?? undefined}>{cell.getValue() ?? '–'}</span>,
+  });
+});
 const operators = [
   ['eq', '等于'], ['ne', '不等于'], ['contains', '包含'], ['starts_with', '开头为'],
   ['gt', '大于'], ['gte', '大于等于'], ['lt', '小于'], ['lte', '小于等于'], ['is_empty', '为空'],
@@ -39,7 +49,7 @@ export function Records({ search, fields, onImport, onExport, onOpenRecord, csrf
   search: (params: Search) => Promise<SearchResult>;
   fields: FieldInfo[];
   onImport: () => void;
-  onExport?: (params: Search) => Promise<void>;
+  onExport?: (params: ExportQuery) => Promise<void>;
   onOpenRecord?: (id: number) => void;
   csrf?: string;
   onExpired?: (error: unknown) => void;
@@ -50,6 +60,8 @@ export function Records({ search, fields, onImport, onExport, onOpenRecord, csrf
   const [result, setResult] = useState<SearchResult>({ items: [], total: 0 });
   const [pending, setPending] = useState(true);
   const [exporting, setExporting] = useState(false);
+  const [exportSettingsOpen, setExportSettingsOpen] = useState(false);
+  const [exportFields, setExportFields] = useState<string[]>();
   const [error, setError] = useState('');
   const [filterOpen, setFilterOpen] = useState(false);
   const [condition, setCondition] = useState<Filter>({ fieldCode: '', operator: 'eq', value: '' });
@@ -147,8 +159,9 @@ export function Records({ search, fields, onImport, onExport, onOpenRecord, csrf
   async function exportResults() {
     if (!onExport) return;
     setExporting(true);
+    setError('');
     try {
-      await onExport(query);
+      await onExport(exportFields ? { ...query, fieldCodes: exportFields } : query);
     } catch (err) {
       setError(err instanceof Error ? err.message : '导出失败');
     } finally {
@@ -194,11 +207,20 @@ export function Records({ search, fields, onImport, onExport, onOpenRecord, csrf
       <div><h1 id="records-heading">住院记录</h1><p>默认按入院日期从新到旧排列</p></div>
       <div className="page-actions">
         <Button kind="primary" size="md" onClick={onImport}>导入 Excel</Button>
+        <Button kind="secondary" size="md" disabled={!onExport || exporting}
+          onClick={() => setExportSettingsOpen(true)} aria-haspopup="dialog">
+          导出设置
+        </Button>
         <Button kind="secondary" size="md" onClick={() => void exportResults()} disabled={!onExport || pending || exporting}>
           {exporting ? '正在导出' : '导出 Excel'}
         </Button>
       </div>
     </header>
+    {exportSettingsOpen && <ExportSettings fieldCodes={exportFields} csrf={csrf} onExpired={onExpired}
+      onClose={() => setExportSettingsOpen(false)} onApply={(codes) => {
+        setExportFields(codes);
+        setExportSettingsOpen(false);
+      }} />}
     {error && <SystemNotification kind="error" title={error} />}
     <form className="search-bar" onSubmit={submit}>
       <TextInput id="keyword" labelText="全局关键字" placeholder="住院号、姓名、手术名称" value={draft.keyword}

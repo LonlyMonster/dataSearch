@@ -18,7 +18,7 @@ test('keeps edits across groups and submits an explicit clear', async () => {
         { fieldCode: 'col_013', displayName: '住院号', kind: 'text', value: 'H001', options: {}, required: true },
       ] });
     }
-    if (path.includes('/history') || path.endsWith('/originals')) {
+    if (path.includes('/history')) {
       return Response.json({ items: [], nextCursor: null });
     }
     return Response.json({ version: 1, hospitalNo: 'H001', name: '测试患者', groups: [
@@ -46,4 +46,30 @@ test('converts percentage display without changing precision', () => {
   expect(storedValue('98.500', '0.00%')).toBe('0.98500');
   expect(displayValue('-0.0001', '0.000%')).toBe('-0.01');
   expect(displayValue('68.200', '0.000')).toBe('68.200');
+});
+
+test('shows expanded current fields without template numbering or a version control', async () => {
+  const field = { fieldCode: 'col_063', displayName: 'TSH', subgroup: '甲状腺功能' };
+  vi.spyOn(api, 'request').mockImplementation(async (path) => {
+    if (path.endsWith('/groups/preop_labs')) return Response.json({ version: 1, items: [
+      { ...field, kind: 'text', value: '2.4', options: {} },
+      { fieldCode: 'col_064', displayName: 'T3', subgroup: '甲状腺功能', kind: 'text', value: '1.2', options: {} },
+      { fieldCode: 'col_019', displayName: 'A6.1住院天数（天）', kind: 'text', value: '10', options: {} },
+      { fieldCode: 'col_021', displayName: 'A7. 性别', kind: 'text', value: '女', options: {} },
+    ] });
+    if (path.includes('/history')) return Response.json({ items: [{
+      id: 1, fieldName: 'TSH', oldValue: '2.0', newValue: '2.4', source: 'import', batchId: 1,
+      changedAt: '2026-12-26 08:00:00', importFilename: '复核.xlsx',
+    }], nextCursor: null });
+    return Response.json({ version: 1, hospitalNo: 'H001', name: '测试患者',
+      groups: [{ code: 'preop_labs', name: '术前检验', size: 2 }] });
+  });
+  render(<RecordDetail id={1} csrf="test" onBack={vi.fn()} onDirty={vi.fn()} onSaved={vi.fn()} onExpired={vi.fn()} />);
+  expect((await screen.findByText('甲状腺功能')).closest('details')).toHaveAttribute('open');
+  expect(screen.getByRole('textbox', { name: 'TSH' })).toHaveValue('2.4');
+  expect(screen.getByRole('textbox', { name: 'T3' })).toHaveValue('1.2');
+  expect(screen.getByRole('textbox', { name: '住院天数（天）' }).closest('details')).toBeNull();
+  expect(screen.getByRole('textbox', { name: '性别' })).toHaveValue('女');
+  expect(screen.queryByText(/版本/)).not.toBeInTheDocument();
+  expect(await screen.findByText('导入文件 复核.xlsx')).toBeVisible();
 });

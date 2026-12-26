@@ -1,4 +1,3 @@
-import json
 from contextlib import closing
 from io import BytesIO
 from pathlib import Path
@@ -40,6 +39,65 @@ def login(client, password=LOGIN["password"]):
     assert response.status_code == 200
     assert "HttpOnly" in response.headers["set-cookie"]
     return client.get("/api/session").json()["csrfToken"]
+
+
+def test_custom_export_and_persisted_presets(context):
+    client, _, config = context
+    assert client.get("/api/export-settings").status_code == 401
+    headers = HEADERS | {"X-CSRF-Token": login(client)}
+    settings = client.get("/api/export-settings").json()
+    codes = {field["code"] for field in settings["fields"]}
+    assert {"col_002", "col_013", "col_017"} <= codes and "col_007" not in codes
+    assert next(field for field in settings["fields"] if field["code"] == "col_063") == {
+        "code": "col_063", "name": "TSH", "group": "术前检验", "subgroup": "甲状腺功能",
+    }
+    selection = ["col_017", "col_013"]
+    payload = {"name": "住院日期", "fieldCodes": selection}
+    response = client.post("/api/export-settings/presets", headers=headers, json=payload)
+    assert response.status_code == 201
+    assert response.json()["fieldCodes"] == ["col_013", "col_017"]
+    assert client.get("/api/export-settings").json()["presets"] == [response.json()]
+    assert client.post("/api/export-settings/presets", headers=headers, json=payload).status_code == 409
+    preset_path = f"/api/export-settings/presets/{response.json()['id']}"
+    assert client.delete(preset_path, headers=HEADERS).status_code == 403
+    assert client.delete(preset_path, headers=headers).status_code == 204
+    assert client.get("/api/export-settings").json()["presets"] == []
+
+    with Database(config.database_path).transaction() as connection:
+        connection.executemany(
+            "INSERT INTO records(col_013, col_002, col_017) VALUES (?, ?, ?)",
+            [("H001", "测试甲", "2026-01-02"), ("H002", "测试乙", "2026-01-03")],
+        )
+    response = client.post("/api/exports", headers=headers, json={"keyword": "H001", "fieldCodes": selection})
+    assert response.status_code == 200
+    with closing(load_workbook(BytesIO(response.content))) as book:
+        sheet = book["Sheet1"]
+        assert (sheet.max_row, sheet.max_column) == (2, 2)
+        assert sheet["A1"].value == "A1.住院号"
+        assert sheet["A2"].value == "H001" and sheet["A2"].data_type == "s"
+        assert sheet["B2"].is_date
+        assert sheet.auto_filter.ref == "A1:B2"
+    for invalid in ([], ["col_007"], ["col_013", "col_013"], ["unknown"]):
+        response = client.post("/api/exports", headers=headers, json={"fieldCodes": invalid})
+        assert response.status_code == 422
+
+
+def test_field_mapping_reads_all_original_template_columns(context):
+    client, _, _ = context
+    assert client.get("/api/field-mapping").status_code == 401
+    headers = HEADERS | {"X-CSRF-Token": login(client)}
+    response = client.get("/api/field-mapping")
+    assert response.status_code == 200
+    items = response.json()["items"]
+    assert len(items) == 630
+    columns = {item["column"]: item for item in items}
+    assert columns["M"] == {
+        "column": "M", "header": "A1.住院号", "fieldCode": "col_013", "aliasOf": None, "ignored": False,
+    }
+    assert columns["BK"]["header"] == "术前甲功TSH"
+    assert columns["WA"]["aliasOf"] == "col_013"
+    assert columns["G"]["ignored"] is True
+    assert client.post("/api/field-mapping", headers=headers, json={}).status_code == 405
 
 
 def test_session_expiry_and_rejection_of_foreign_origin(context):
@@ -161,16 +219,15 @@ def test_excel_upload_preflight_commit_and_query(context):
         row = connection.execute("SELECT * FROM records").fetchone()
         record_id = row["id"]
         assert all(row[code] is None for code in codes)
-        original_cells = json.loads(connection.execute("SELECT original_cells_json FROM import_originals").fetchone()[0])
-        assert original_cells.keys().isdisjoint(codes)
 
     base = f"/api/records/{record_id}"
     assert client.get("/api/history").json()["items"] == []
     assert client.get(f"{base}/history").json()["items"] == []
-    for path, key in (("groups/patient_basic", "value"), ("originals/1/patient_basic", "original")):
-        items = client.get(f"{base}/{path}").json()["items"]
-        excluded = {item["fieldCode"] for item in items if item.get("readOnly") and item[key] is None}
-        assert excluded == codes
+    items = client.get(f"{base}/groups/patient_basic").json()["items"]
+    excluded = {item["fieldCode"] for item in items if item.get("readOnly") and item["value"] is None}
+    assert excluded == codes
+    assert client.get(f"{base}/originals").status_code == 404
+    assert client.get(f"{base}/originals/1/patient_basic").status_code == 404
     response = client.patch(base, headers=headers, json={"version": 1, "values": {"col_007": "测试值"}})
     assert response.status_code == 422
 
@@ -183,6 +240,25 @@ def test_excel_upload_preflight_commit_and_query(context):
     finally:
         workbook.close()
 
+    replacement = load_workbook(BytesIO(template.content))
+    replacement.active["M2"] = "H0000942"
+    replacement.active["B2"] = "测试再次导入"
+    update = BytesIO()
+    replacement.save(update)
+    replacement.close()
+    started = client.post("/api/imports/preflight", headers=headers,
+                          files={"file": ("复核后导入.xlsx", update.getvalue())})
+    assert started.status_code == 202
+    path = "/api/imports/" + started.json()["preflightId"]
+    assert wait_for_status("ready")["updated"] == 1
+    assert client.post(path + "/commit", headers=headers, json={}).status_code == 202
+    assert wait_for_status("committed")["batchId"] == 2
+    for history_path in ("/api/history?source=import", f"{base}/history"):
+        history = client.get(history_path).json()["items"]
+        assert history[0]["newValue"] == "测试再次导入"
+        assert history[0]["importFilename"] == "复核后导入.xlsx"
+        assert history[0]["batchId"] == 2
+
 
 def test_record_detail_edit_conflict_and_history(context):
     client, _, config = context
@@ -192,18 +268,25 @@ def test_record_detail_edit_conflict_and_history(context):
             "INSERT INTO records(col_013,col_002,col_027) VALUES ('H0000001','测试姓名','68.200')"
         ).lastrowid
         conn.execute("INSERT INTO records(col_013) VALUES ('H0000002')")
-        batch_id = conn.execute(
-            "INSERT INTO import_batches(filename,status) VALUES ('synthetic.xlsx','committed')"
-        ).lastrowid
-        conn.execute(
-            "INSERT INTO import_originals(batch_id,row_number,record_id,original_cells_json) "
-            "VALUES (?,?,?,?)",
-            (batch_id, 2, record_id, '{"col_027":{"raw":"68.200","number_format":"0.000"}}'),
-        )
     path = f"/api/records/{record_id}"
     detail = client.get(path).json()
     assert detail["hospitalNo"] == "H0000001"
-    assert len(detail["groups"]) == 18
+    assert len(detail["groups"]) == 24
+    assert sum(group["size"] for group in detail["groups"]) == 624
+    by_group = {entry["code"]: entry for entry in detail["groups"]}
+    assert by_group["postop_mechanical_support"]["size"] == 15
+    assert by_group["other_surgery"]["size"] == 4
+    preop = client.get(path + "/groups/preop_labs").json()["items"]
+    assert [field["displayName"] for field in preop if field["subgroup"] == "甲状腺功能"] == [
+        "TSH", "T3", "FT3", "T4", "FT4",
+    ]
+    postop = client.get(path + "/groups/postop_labs").json()["items"]
+    assert [field["fieldCode"] for field in postop if field["subgroup"] is None] == ["col_113"]
+    postop_checks = client.get(path + "/groups/postop_checks").json()["items"]
+    followup = next(field for field in postop_checks if field["fieldCode"] == "col_001")
+    assert (followup["displayName"], followup["subgroup"]) == ("彩超随访日期", "心脏超声")
+    ecg_followup = client.get(path + "/groups/ecg_followup").json()["items"]
+    assert all(field["fieldCode"] != "col_001" for field in ecg_followup)
     group = client.get(path + "/groups/patient_basic").json()
     assert next(field["value"] for field in group["items"] if field["fieldCode"] == "col_027") == "68.200"
 
@@ -218,14 +301,11 @@ def test_record_detail_edit_conflict_and_history(context):
     unchanged = client.patch(path, headers=headers, json={"version": 2, "values": {"col_027": None}})
     assert unchanged.json()["version"] == 2
 
-    original = client.get(f"{path}/originals/{batch_id}/patient_basic").json()
-    assert next(
-        field["original"]["raw"] for field in original["items"] if field["fieldCode"] == "col_027"
-    ) == "68.200"
     saved = client.patch(path, headers=headers, json={"version": 2, "values": {"col_027": "未测"}})
     assert saved.json()["version"] == 3
     history = client.get("/api/history?hospitalNo=H0000001&source=manual&limit=1").json()
     assert history["items"][0]["newValue"] == "未测"
+    assert history["items"][0]["importFilename"] is None
     earlier = client.get(f"{path}/history?cursor={history['nextCursor']}").json()
     assert earlier["items"][0]["oldValue"] == "68.200"
     assert earlier["items"][0]["newValue"] is None

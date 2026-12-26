@@ -13,7 +13,8 @@ test('uploads a workbook and requires warning confirmation before submitting', a
   const request = vi.spyOn(api, 'request').mockResolvedValue(Response.json(job));
   const post = vi.spyOn(api, 'post').mockResolvedValue(Response.json({ ...job, status: 'committed', batchId: 3 }));
   const onCommitted = vi.fn();
-  const { container } = render(<Imports csrf="token" onCommitted={onCommitted} onExpired={vi.fn()} />);
+  const onBack = vi.fn();
+  const { container } = render(<Imports csrf="token" onCommitted={onCommitted} onBack={onBack} onExpired={vi.fn()} />);
   fireEvent.change(container.querySelector('input[type=file]')!, {
     target: { files: [new File(['test'], 'case.xlsx')] },
   });
@@ -26,6 +27,9 @@ test('uploads a workbook and requires warning confirmation before submitting', a
   fireEvent.click(commit);
   await waitFor(() => expect(onCommitted).toHaveBeenCalledOnce());
   expect(post).toHaveBeenCalledWith('/api/imports/test/commit', { warningsConfirmed: true }, 'token');
+  expect(screen.getByRole('button', { name: '导入其他文件' })).toBeEnabled();
+  fireEvent.click(screen.getByRole('button', { name: '返回住院记录' }));
+  expect(onBack).toHaveBeenCalledOnce();
 });
 
 test('explains the missing worksheet before asking the user to try again', async () => {
@@ -34,7 +38,7 @@ test('explains the missing worksheet before asking the user to try again', async
     updated: 0, unchanged: 0, warnings: 0, errors: 1,
     issuePreview: [{ row: 0, column: '', reason: '缺少工作表 Sheet1', fieldName: '' }],
   }));
-  const { container } = render(<Imports csrf="token" onCommitted={vi.fn()} onExpired={vi.fn()} />);
+  const { container } = render(<Imports csrf="token" onCommitted={vi.fn()} onBack={vi.fn()} onExpired={vi.fn()} />);
   fireEvent.change(container.querySelector('input[type=file]')!, {
     target: { files: [new File(['test'], 'notes.xlsx')] },
   });
@@ -48,7 +52,7 @@ test('downloads the template through the same request handling as other import a
   const workbook = new Response('synthetic workbook');
   const request = vi.spyOn(api, 'request').mockResolvedValue(workbook);
   const download = vi.spyOn(api, 'downloadResponse').mockResolvedValue(undefined);
-  render(<Imports csrf="token" onCommitted={vi.fn()} onExpired={vi.fn()} />);
+  render(<Imports csrf="token" onCommitted={vi.fn()} onBack={vi.fn()} onExpired={vi.fn()} />);
   const template = screen.getByRole('button', { name: '下载导入模板' });
   expect(template).toHaveClass('cds--btn--secondary');
   fireEvent.click(template);
@@ -66,7 +70,7 @@ test('keeps the import results and action row in place during a report download'
   const pendingReport = new Promise<Response>((resolve) => { resolveReport = resolve; });
   const request = vi.spyOn(api, 'request').mockResolvedValueOnce(preflight).mockReturnValueOnce(pendingReport);
   const download = vi.spyOn(api, 'downloadResponse').mockResolvedValue(undefined);
-  const { container } = render(<Imports csrf="token" onCommitted={vi.fn()} onExpired={vi.fn()} />);
+  const { container } = render(<Imports csrf="token" onCommitted={vi.fn()} onBack={vi.fn()} onExpired={vi.fn()} />);
   fireEvent.change(container.querySelector('input[type=file]')!, {
     target: { files: [new File(['test'], 'notes.xlsx')] },
   });

@@ -16,11 +16,14 @@ from pydantic import BaseModel, Field
 from starlette.staticfiles import StaticFiles
 
 from .api.downloads import TemporaryDownload
+from .api.export_settings import export_settings_router
 from .api.imports import XLSX, imports_router
 from .api.saved_queries import saved_queries_router
 from .config import AppConfig
 from .database import Database
-from .export_service import ExportError, build_export
+from .export_service import ExportError, ExportRequest, build_export
+from .fields.columns import EXCLUDED_CONTACT_FIELDS
+from .fields.record_layout import load_record_layout
 from .fields.registry import load_registry
 from .imports.coordinator import ImportCoordinator
 from .logging_config import record_internal_error
@@ -88,6 +91,7 @@ def create_app(
     store = store or AuthStore()
     database = Database(config.database_path)
     registry = load_registry(registry_path)
+    record_groups, display_registry = load_record_layout(registry_path.with_name("record_layout.json"), registry)
 
     imports = ImportCoordinator(database, registry, config.preflight_dir)
     export_lock = Lock()
@@ -121,8 +125,9 @@ def create_app(
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.include_router(imports_router(imports, registry_path.parent / "template/项目.xlsx"))
-    app.include_router(records_router(database, registry))
+    app.include_router(records_router(database, display_registry, record_groups))
     app.include_router(saved_queries_router(database, registry))
+    app.include_router(export_settings_router(database, display_registry, record_groups))
 
     def verify_origin(request: Request) -> None:
         if request.headers.get("origin") != origin:
@@ -239,6 +244,16 @@ def create_app(
             for f in registry.values() if f.filterable and not f.sensitive
         ]}
 
+    @app.get("/api/field-mapping")
+    def field_mapping():
+        return {"items": [{
+            "column": field.excel_column,
+            "header": field.original_header,
+            "fieldCode": field.field_code,
+            "aliasOf": field.alias_of,
+            "ignored": field.field_code in EXCLUDED_CONTACT_FIELDS,
+        } for field in registry.values()]}
+
     @app.post("/api/records/search")
     def search(body: SearchRequest):
         where, parameters, order = build_search_query(body, registry)
@@ -262,12 +277,14 @@ def create_app(
         }
 
     @app.post("/api/exports")
-    def export(body: SearchRequest):
+    def export(body: ExportRequest):
         with export_lock:
             try:
                 file, filename = build_export(
-                    database, registry, registry_path.parent / "template/项目.xlsx",
+                    database, display_registry if body.field_codes is not None else registry,
+                    registry_path.parent / "template/项目.xlsx",
                     registry_path.parent / "template_manifest.json", body, config.data_dir / "exports",
+                    field_codes=body.field_codes,
                 )
             except ExportError as exc:
                 raise HTTPException(422, str(exc)) from None

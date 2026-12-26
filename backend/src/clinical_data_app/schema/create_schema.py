@@ -56,29 +56,16 @@ def create_schema(connection: sqlite3.Connection, registry: FieldRegistry) -> No
             changed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         )
     """)
-    connection.execute("""
-        CREATE TABLE IF NOT EXISTS import_originals (
-            batch_id INTEGER NOT NULL REFERENCES import_batches(id),
-            row_number INTEGER NOT NULL CHECK (row_number >= 2),
-            record_id INTEGER NOT NULL REFERENCES records(id),
-            original_cells_json TEXT NOT NULL,
-            PRIMARY KEY (batch_id, row_number)
-        )
-    """)
-    for table in ("import_originals", "record_changes"):
-        for action in ("UPDATE", "DELETE"):
-            connection.execute(f"""
-                CREATE TRIGGER IF NOT EXISTS {table}_no_{action.lower()}
-                BEFORE {action} ON {table}
-                BEGIN
-                    SELECT RAISE(ABORT, 'History is append only');
-                END
-            """)
+    for action in ("UPDATE", "DELETE"):
+        connection.execute(f"""
+            CREATE TRIGGER IF NOT EXISTS record_changes_no_{action.lower()}
+            BEFORE {action} ON record_changes
+            BEGIN
+                SELECT RAISE(ABORT, 'History is append only');
+            END
+        """)
     for column in ("col_002", "col_005", "col_016", "col_017", "updated_at"):
         connection.execute(f"CREATE INDEX IF NOT EXISTS records_{column} ON records ({column})")
     connection.execute("""
         CREATE INDEX IF NOT EXISTS changes_by_record ON record_changes (record_id, id DESC)
-    """)
-    connection.execute("""
-        CREATE INDEX IF NOT EXISTS originals_by_record ON import_originals (record_id, batch_id)
     """)

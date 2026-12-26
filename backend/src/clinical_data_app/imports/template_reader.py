@@ -12,7 +12,7 @@ from clinical_data_app.fields.columns import EXCLUDED_CONTACT_FIELDS
 from clinical_data_app.fields.models import FieldKind
 from clinical_data_app.fields.registry import FieldRegistry
 
-from .models import Issue, OriginalCell, ParsedRow, ParsedWorkbook
+from .models import Issue, ParsedRow, ParsedWorkbook, WorkbookCell
 from .validator import MISSING, ValueValidationError, normalize_cell
 
 NS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
@@ -23,7 +23,7 @@ DATE_ORDER = (("col_015", "col_016"), ("col_016", "col_017"),
               ("col_016", "col_018"), ("col_017", "col_018"))
 
 
-def cell_data(node, sheet) -> OriginalCell:
+def cell_data(node, sheet) -> WorkbookCell:
     kind = node.get("t", "n")
     raw = node.findtext(NS + "v")
     style_id = int(node.get("s", "0"))
@@ -40,7 +40,7 @@ def cell_data(node, sheet) -> OriginalCell:
                 for item in ([child] if child.tag == NS + "t" else child.findall(NS + "t"))
             )
     formula = node.find(NS + "f")
-    return OriginalCell(raw, kind, fmt, None if formula is None else formula.text or "")
+    return WorkbookCell(raw, kind, fmt, None if formula is None else formula.text or "")
 
 
 def iter_sheet(archive, sheet, excluded_columns):
@@ -170,7 +170,7 @@ def _parse_sheet(rows, columns, registry, epoch, result, emit, write_row):
         if result.total > MAX_ROWS:
             emit(general_issue("单次导入最多 10,000 行数据", number))
             break
-        values, formats, originals = {}, {}, {}
+        values, formats = {}, {}
         aliases = []
         for col, cell in cells.items():
             definition = columns.get(col)
@@ -182,7 +182,6 @@ def _parse_sheet(rows, columns, registry, epoch, result, emit, write_row):
             if definition.alias_of is not None:
                 aliases.append((definition, cell))
                 continue
-            originals[code] = cell
             try:
                 value = normalize_cell(definition, cell, epoch)
             except ValueValidationError as error:
@@ -216,8 +215,9 @@ def _parse_sheet(rows, columns, registry, epoch, result, emit, write_row):
             continue
         seen[hospital] = number
         for earlier, later in date_conflicts(values):
-            emit(make_issue(number, registry[later], originals[later].raw,
+            definition = registry[later]
+            emit(make_issue(number, definition, cells[definition.excel_column].raw,
                             f"日期不得早于{registry[earlier].display_name}"))
-        write_row(ParsedRow(number, values, formats, originals))
+        write_row(ParsedRow(number, values, formats))
     if result.total == 0:
         emit(general_issue("工作簿没有可导入的数据行"))

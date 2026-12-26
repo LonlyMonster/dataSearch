@@ -2,7 +2,7 @@ from dataclasses import dataclass, field
 
 
 @dataclass(frozen=True)
-class OriginalCell:
+class WorkbookCell:
     raw: str | None
     kind: str
     number_format: str = "General"
@@ -27,7 +27,6 @@ class ParsedRow:
     number: int
     values: dict[str, str]
     formats: dict[str, str]
-    originals: dict[str, OriginalCell]
 
 
 @dataclass

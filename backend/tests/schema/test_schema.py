@@ -57,31 +57,52 @@ def test_upgrade_adds_new_column_without_remapping_old_values(database):
         assert tuple(migrated) == ("123.40", "窦性心律", None)
 
 
-def test_original_values_cannot_be_overwritten_or_deleted(database):
+def test_upgrade_removes_only_original_snapshots(database):
+    registry = load_registry(Path(__file__).parents[2] / "resources/field_definitions.json")
     with database.transaction() as connection:
+        connection.execute("DELETE FROM schema_migrations WHERE version = 8")
         record_id = connection.execute(
             "INSERT INTO records (col_013, col_027) VALUES ('H001', '68.200')"
         ).lastrowid
         batch_id = connection.execute(
             "INSERT INTO import_batches (filename, status) VALUES ('sample.xlsx', 'committed')"
         ).lastrowid
-        original = '{"col_027":{"raw":"68.200"}}'
-        params = (batch_id, 2, record_id, original)
-        connection.execute("INSERT INTO import_originals VALUES (?, ?, ?, ?)", params)
-        connection.execute("UPDATE records SET col_027 = '68.20' WHERE id = ?", (record_id,))
-
-        with pytest.raises(sqlite3.IntegrityError):
-            connection.execute("UPDATE import_originals SET original_cells_json = '{}'")
-        with pytest.raises(sqlite3.IntegrityError):
-            connection.execute("DELETE FROM import_originals")
-        with pytest.raises(sqlite3.IntegrityError):
-            connection.execute(
-                "INSERT OR REPLACE INTO import_originals VALUES (?, ?, ?, ?)",
-                (batch_id, 2, record_id, "{}"),
+        connection.execute("""
+            CREATE TABLE import_originals (
+                batch_id INTEGER NOT NULL REFERENCES import_batches(id),
+                row_number INTEGER NOT NULL,
+                record_id INTEGER NOT NULL REFERENCES records(id),
+                original_cells_json TEXT NOT NULL,
+                PRIMARY KEY (batch_id, row_number)
             )
-        assert connection.execute("SELECT original_cells_json FROM import_originals").fetchone()[
-            0
-        ] == original
+        """)
+        connection.execute("CREATE INDEX originals_by_record ON import_originals(record_id, batch_id)")
+        connection.execute("""
+            CREATE TRIGGER import_originals_no_delete BEFORE DELETE ON import_originals
+            BEGIN SELECT RAISE(ABORT, 'History is append only'); END
+        """)
+        connection.execute("INSERT INTO import_originals VALUES (?, ?, ?, ?)",
+                           (batch_id, 2, record_id, '{"col_027":{"raw":"68.20"}}'))
+        connection.execute(
+            "INSERT INTO record_changes(record_id,hospital_no,field_code,field_name,old_value,new_value,source,batch_id) "
+            "VALUES (?,'H001','col_027','体重','68.20','68.200','import',?)", (record_id, batch_id),
+        )
+
+    migrate(database, registry)
+    migrate(database, registry)
+    with closing(database.connect()) as connection:
+        assert connection.execute(
+            "SELECT name FROM sqlite_schema WHERE name IN ('import_originals', 'originals_by_record', "
+            "'import_originals_no_delete')"
+        ).fetchall() == []
+        assert connection.execute("SELECT col_027 FROM records").fetchone()[0] == "68.200"
+        assert tuple(connection.execute("""
+            SELECT c.old_value, c.new_value, b.filename
+            FROM record_changes c JOIN import_batches b ON b.id=c.batch_id
+        """).fetchone()) == ("68.20", "68.200", "sample.xlsx")
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+        with pytest.raises(sqlite3.IntegrityError, match="History is append only"):
+            connection.execute("DELETE FROM record_changes")
 
 
 @pytest.mark.parametrize("version", ["3.49.1", "3.53.1"])

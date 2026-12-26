@@ -1,4 +1,3 @@
-import json
 import time
 from contextlib import closing
 from pathlib import Path
@@ -60,8 +59,6 @@ def test_raw_numeric_xml_is_preserved(tmp_path, registry):
     assert not parsed.has_errors
     row = parsed.rows[0]
     assert row.values["col_027"] == "12.50000000000000100"
-    assert row.originals["col_027"].raw == "12.50000000000000100"
-    assert row.originals["col_027"].number_format == "0.000"
 
 
 def test_bad_headers_missing_id_and_duplicate_ids_are_reported(tmp_path, registry):
@@ -85,7 +82,6 @@ def test_new_template_aliases_and_followup_mapping(tmp_path, registry):
     parsed = read_and_validate(path, registry)
     assert not parsed.issues
     assert parsed.rows[0].values == {"col_013": "H1", "col_449": "窦性心律", "col_453": "房颤"}
-    assert parsed.rows[0].originals.keys().isdisjoint({code for code, field in registry.items() if field.alias_of})
 
     make_workbook(path, registry, [{"M": "H1", "WA": "H2"}])
     parsed = read_and_validate(path, registry)
@@ -107,7 +103,9 @@ def test_only_selected_fields_require_dates(tmp_path, registry):
     assert {issue.column for issue in parsed.issues} == {"O", "P", "Q", "R", "XC"}
     make_workbook(path, registry, [row | {"P": "2026-01-02", "Q": "2026-01-01"}])
     parsed = read_and_validate(path, registry)
-    assert [(issue.column, issue.reason) for issue in parsed.issues] == [("Q", "日期不得早于A4. 入院日期")]
+    assert [(issue.column, issue.raw, issue.reason) for issue in parsed.issues] == [
+        ("Q", "2026-01-01", "日期不得早于A4. 入院日期"),
+    ]
     make_workbook(path, registry, [row | {"P": "2026-01-01", "Q": "2026-01-02"}])
     parsed = read_and_validate(path, registry)
     assert not parsed.issues
@@ -116,9 +114,7 @@ def test_only_selected_fields_require_dates(tmp_path, registry):
     ]
 
 
-def test_commit_preserves_blank_fields_and_originals_and_requires_warning_confirmation(
-    tmp_path, registry
-):
+def test_commit_preserves_blank_fields_and_requires_warning_confirmation(tmp_path, registry):
     database = Database(tmp_path / "data.sqlite3")
     migrate(database, registry)
     coordinator = ImportCoordinator(database, registry, tmp_path / "staging")
@@ -129,6 +125,9 @@ def test_commit_preserves_blank_fields_and_originals_and_requires_warning_confir
             job = coordinator.start(source.name, upload)
         preview = wait_for(coordinator, job, "ready")
         assert (preview.created, preview.warnings) == (2, 1)
+        with closing(coordinator.store.database(job.preflightId).connect()) as staged:
+            columns = {column["name"] for column in staged.execute("PRAGMA table_info(staged_rows)")}
+            assert "original_cells_json" not in columns
         with pytest.raises(ImportConflict, match="请先确认"):
             coordinator.commit(job.preflightId, False)
         coordinator.commit(job.preflightId, True)
@@ -143,11 +142,9 @@ def test_commit_preserves_blank_fields_and_originals_and_requires_warning_confir
         with closing(database.connect()) as connection:
             result = connection.execute("SELECT col_002,col_027,version FROM records WHERE col_013='H1'").fetchone()
             assert tuple(result) == ("补充姓名", "68.2", 2)
-            original = connection.execute(
-                "SELECT original_cells_json FROM import_originals ORDER BY batch_id,row_number"
-            ).fetchall()
-            assert len(original) == 5
-            assert json.loads(original[0][0])["col_027"]["raw"] == "68.2"
+            assert connection.execute(
+                "SELECT 1 FROM sqlite_schema WHERE name='import_originals'"
+            ).fetchone() is None
             changes = connection.execute(
                 "SELECT hospital_no,field_code,old_value,new_value,source FROM record_changes"
             ).fetchall()
@@ -193,7 +190,7 @@ def test_blocked_batch_and_failed_commit_do_not_write_records(tmp_path, registry
         coordinator.commit(job.preflightId, False)
         wait_for(coordinator, job, "failed")
         with closing(database.connect()) as connection:
-            for table in ["records", "import_batches", "record_changes", "import_originals"]:
+            for table in ["records", "import_batches", "record_changes"]:
                 assert connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0
     finally:
         coordinator.close()

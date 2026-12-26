@@ -1,6 +1,6 @@
 import { SystemNotification } from './SystemNotification';
 import { Button, Select, SelectItem, TextInput } from '@carbon/react';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { ApiError, post, request } from './api';
 import { History } from './History';
 import { displayValue, storedValue } from './record-format';
@@ -8,13 +8,40 @@ import { displayValue, storedValue } from './record-format';
 type Group = { code: string; name: string; size: number };
 type Detail = { version: number; hospitalNo: string; name: string | null; groups: Group[] };
 type Field = {
-  fieldCode: string; displayName: string; kind: string; required: boolean;
-  value: string | null; format: string | null; options: Record<string, string>; readOnly?: boolean;
+  fieldCode: string; displayName: string; subgroup?: string | null; readOnly?: boolean;
+  kind: string; required: boolean;
+  value: string | null; format: string | null; options: Record<string, string>;
 };
-type Batch = { batchId: number; rowNumber: number; filename: string };
-type Original = { fieldCode: string; displayName: string; readOnly?: boolean; original: {
-  raw: string | null; kind: string; number_format: string; formula: string | null;
-} | null };
+const templateNumber = /^[A-K](?:\d+(?:[.．]\d+)*(?:[.．](?!\d)\s*|\s+|(?=\p{Script=Han}))|[.．]\s*)(?=\S)/u;
+
+function RecordFields({ items, renderField, errors }: {
+  items: Field[];
+  renderField: (field: Field) => ReactNode;
+  errors: Record<string, string>;
+}) {
+  const sections = new Map<string | null, Field[]>();
+  for (const field of items) {
+    const title = field.subgroup ?? null;
+    const section = sections.get(title);
+    if (section) section.push(field);
+    else sections.set(title, [field]);
+  }
+  return <div className="record-field-sections">
+    {[...sections].map(([title, fields]) => {
+      const values = <div className="editable-values">
+        {fields.map(renderField)}
+      </div>;
+      if (title === null) return <div key="direct">{values}</div>;
+      const invalid = fields.some((field) => errors[field.fieldCode]);
+      return <details className="record-subgroup" key={title} open>
+        <summary><span>{title}</span><span className="record-subgroup-count">
+          {fields.length} 项{invalid && ' · 有待修正'}
+        </span></summary>
+        {values}
+      </details>;
+    })}
+  </div>;
+}
 
 export function RecordDetail({ id, csrf, onBack, onSaved, onDirty, onExpired }: {
   id: number; csrf: string; onBack: () => void; onSaved: () => void;
@@ -31,11 +58,6 @@ export function RecordDetail({ id, csrf, onBack, onSaved, onDirty, onExpired }: 
   const [saving, setSaving] = useState(false);
   const [conflict, setConflict] = useState(false);
   const [revision, setRevision] = useState(0);
-  const [batches, setBatches] = useState<Batch[]>([]);
-  const [nextBatch, setNextBatch] = useState<number | null>(null);
-  const [beforeBatch, setBeforeBatch] = useState<number | null>(null);
-  const [batch, setBatch] = useState('');
-  const [original, setOriginal] = useState<Original[]>();
   const dirty = Object.keys(edits).length > 0;
   const fields = groups[selection];
 
@@ -54,21 +76,7 @@ export function RecordDetail({ id, csrf, onBack, onSaved, onDirty, onExpired }: 
   }, [base, revision, onExpired]);
 
   useEffect(() => {
-    const abort = new AbortController();
-    const query = beforeBatch === null ? '' : `?before=${beforeBatch}`;
-    request(base + '/originals' + query, { signal: abort.signal }).then((r) => r.json()).then((data) => {
-      if (!abort.signal.aborted) {
-        setBatches((current) => beforeBatch === null ? data.items : [...current, ...data.items]);
-        setNextBatch(data.nextCursor);
-      }
-    }).catch((error) => {
-      if (!abort.signal.aborted) { onExpired(error); setMessage(error.message); }
-    });
-    return () => abort.abort();
-  }, [base, beforeBatch, onExpired]);
-
-  useEffect(() => {
-    if (!selection || !detail || fields || conflict || batch) return;
+    if (!selection || !detail || fields || conflict) return;
     const abort = new AbortController();
     request(`${base}/groups/${selection}`, { signal: abort.signal }).then((r) => r.json()).then((data) => {
       if (abort.signal.aborted) return;
@@ -82,18 +90,7 @@ export function RecordDetail({ id, csrf, onBack, onSaved, onDirty, onExpired }: 
       if (!abort.signal.aborted) { onExpired(error); setMessage(error.message); }
     });
     return () => abort.abort();
-  }, [base, selection, detail, fields, conflict, batch, onExpired]);
-
-  useEffect(() => {
-    if (!batch || !selection) return;
-    const abort = new AbortController();
-    request(`${base}/originals/${batch}/${selection}`, { signal: abort.signal }).then((r) => r.json()).then((data) => {
-      if (!abort.signal.aborted) setOriginal(data.items);
-    }).catch((error) => {
-      if (!abort.signal.aborted) { onExpired(error); setMessage(error.message); }
-    });
-    return () => abort.abort();
-  }, [base, batch, selection, onExpired]);
+  }, [base, selection, detail, fields, conflict, onExpired]);
 
   function edit(field: Field, value: string) {
     const initial = displayValue(field.value, field.format);
@@ -119,7 +116,7 @@ export function RecordDetail({ id, csrf, onBack, onSaved, onDirty, onExpired }: 
   }
 
   async function save() {
-    if (!detail || !dirty || saving || conflict || batch) return;
+    if (!detail || !dirty || saving || conflict) return;
     setSaving(true); setMessage(''); setErrors({}); setSuccess('');
     try {
       const allFields = Object.values(groups).flat();
@@ -144,17 +141,17 @@ export function RecordDetail({ id, csrf, onBack, onSaved, onDirty, onExpired }: 
   }
 
   return <section className="record-detail-panel" aria-labelledby="record-detail-heading">
-    <Button className="record-back" kind="secondary" size="sm" onClick={onBack} disabled={saving}>
-      返回住院记录
-    </Button>
     <header className="page-head">
       <div>
+        <Button className="record-back" kind="ghost" size="sm" onClick={onBack} disabled={saving}>
+          返回住院记录
+        </Button>
         <h1 id="record-detail-heading">{detail?.name || '住院记录详情'}</h1>
-        {detail && <p>住院号 {detail.hospitalNo} · 版本 {detail.version}</p>}
+        {detail && <p>住院号 {detail.hospitalNo}</p>}
       </div>
       <div className="page-actions">
         {conflict && <Button kind="tertiary" onClick={reload}>重新载入</Button>}
-        <Button onClick={() => void save()} disabled={!dirty || !detail || saving || conflict || !!batch}>
+        <Button onClick={() => void save()} disabled={!dirty || !detail || saving || conflict}>
           {saving ? '正在保存' : '保存修改'}
         </Button>
       </div>
@@ -166,33 +163,16 @@ export function RecordDetail({ id, csrf, onBack, onSaved, onDirty, onExpired }: 
       <nav className="record-groups" aria-label="字段分组">
         {detail.groups.map((group) => <Button key={group.code} kind="ghost" size="sm"
           aria-current={group.code === selection ? 'true' : undefined}
-          onClick={() => { if (selection !== group.code) { setOriginal(undefined); setSelection(group.code); } }}>
+          onClick={() => setSelection(group.code)}>
           {group.name}{groups[group.code]?.some((field) => errors[field.fieldCode]) && ' · 有待修正'}
         </Button>)}
       </nav>
       <div key={selection} className="record-fields" role="region" aria-labelledby="record-fields-heading" tabIndex={0}>
         <h2 id="record-fields-heading">{detail.groups.find((group) => group.code === selection)?.name}</h2>
-        {batches.length > 0 && <div className="original-selector">
-          <Select id="original-batch" labelText="数据版本" value={batch}
-            onChange={(event) => { setOriginal(undefined); setBatch(event.target.value); }}>
-            <SelectItem value="" text="当前值（可编辑）" />
-            {batches.map((item) => <SelectItem key={item.batchId} value={item.batchId}
-              text={`导入原值 · 批次 ${item.batchId} · ${item.filename} 第 ${item.rowNumber} 行`} />)}
-          </Select>
-          {nextBatch !== null && <Button kind="ghost" size="sm" onClick={() => setBeforeBatch(nextBatch)}>更多批次</Button>}
-        </div>}
-        {batch ? <dl className="original-values">
-          {!original && <div role="status">正在载入导入原值…</div>}
-          {original?.map(({ fieldCode, displayName, readOnly, original: cell }) => <div key={fieldCode}>
-            <dt>{displayName}</dt><dd>{readOnly ? '' : cell?.raw ?? '空白'}</dd>
-            {cell && cell.number_format !== 'General' && <dd className="field-metadata">Excel 格式 {cell.number_format}</dd>}
-          </div>)}
-        </dl> : <div className="editable-values">
-          {!fields && !conflict && <p role="status">正在载入字段…</p>}
-          {fields?.map((field) => {
+        {fields ? <RecordFields items={fields} errors={errors} renderField={(field) => {
             const value = field.fieldCode in edits ? edits[field.fieldCode] ?? '' : displayValue(field.value, field.format);
             const properties = {
-              id: field.fieldCode, labelText: field.fieldCode === 'col_005' ? '手术种类' : field.displayName, value,
+              id: field.fieldCode, labelText: field.displayName.replace(templateNumber, ''), value,
               required: field.required, disabled: saving || conflict,
               invalid: Boolean(errors[field.fieldCode]), invalidText: errors[field.fieldCode],
               onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => edit(field, event.target.value),
@@ -203,8 +183,7 @@ export function RecordDetail({ id, csrf, onBack, onSaved, onDirty, onExpired }: 
             </Select> : <TextInput key={field.fieldCode} {...properties} readOnly={field.readOnly}
               type={field.kind === 'date' ? 'date' : 'text'}
               helperText={field.format?.endsWith('%') ? '单位 %' : undefined} />;
-          })}
-        </div>}
+          }} /> : !conflict && <p role="status">正在载入字段…</p>}
       </div>
       <History key={revision} record={id} revision={revision} onExpired={onExpired} />
     </div>}

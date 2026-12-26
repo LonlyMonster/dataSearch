@@ -7,8 +7,9 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import Field
 
 from .database import Database
-from .fields.columns import EXCLUDED_CONTACT_FIELDS, GROUP_NAMES, TEMPLATE_COLUMN_COUNT
+from .fields.columns import EXCLUDED_CONTACT_FIELDS, TEMPLATE_COLUMN_COUNT
 from .fields.models import FieldKind
+from .fields.record_layout import RecordGroup
 from .fields.registry import FieldRegistry
 from .imports.staging import json_text
 from .imports.template_reader import date_conflicts
@@ -108,7 +109,7 @@ def history_rows(connection, *, limit, cursor, filters, params):
         anchor = connection.execute("SELECT changed_at FROM record_changes WHERE id=?", (cursor,)).fetchone()
         if anchor is None:
             raise HTTPException(422, "历史分页位置无效")
-        where.append("(changed_at, id) < (?, ?)")
+        where.append("(c.changed_at, c.id) < (?, ?)")
         args.extend((anchor[0], cursor))
     clause = " WHERE " + " AND ".join(where) if where else ""
     keys = {
@@ -116,9 +117,12 @@ def history_rows(connection, *, limit, cursor, filters, params):
         "fieldName": "field_name", "oldValue": "old_value", "newValue": "new_value",
         "oldFormat": "old_format", "newFormat": "new_format",
         "source": "source", "batchId": "batch_id", "changedAt": "changed_at",
+        "importFilename": "import_filename",
     }
     results = connection.execute(
-        f"SELECT * FROM record_changes{clause} ORDER BY changed_at DESC, id DESC LIMIT ?",
+        "SELECT c.*, b.filename AS import_filename FROM record_changes AS c "
+        "LEFT JOIN import_batches AS b ON c.source = 'import' AND b.id = c.batch_id"
+        f"{clause} ORDER BY c.changed_at DESC, c.id DESC LIMIT ?",
         (*args, limit + 1),
     ).fetchall()
     return {
@@ -127,12 +131,9 @@ def history_rows(connection, *, limit, cursor, filters, params):
     }
 
 
-def records_router(database: Database, registry: FieldRegistry):
+def records_router(database: Database, registry: FieldRegistry, groups: dict[str, RecordGroup]):
     router = APIRouter()
     registry = {code: field for code, field in registry.items() if field.alias_of is None}
-    groups = {
-        code: [field for field in registry.values() if field.group_code == code] for code in GROUP_NAMES
-    }
 
     @router.get("/api/records/{record_id:int}")
     def detail(record_id: int):
@@ -141,8 +142,8 @@ def records_router(database: Database, registry: FieldRegistry):
             return {
                 "id": row["id"], "version": row["version"], "hospitalNo": row["col_013"],
                 "name": row["col_002"],
-                "groups": [{"code": code, "name": name, "size": len(groups[code])}
-                           for code, name in GROUP_NAMES.items()],
+                "groups": [{"code": code, "name": group.name, "size": len(group.fields)}
+                           for code, group in groups.items()],
             }
 
     @router.get("/api/records/{record_id:int}/groups/{group_code}")
@@ -153,14 +154,11 @@ def records_router(database: Database, registry: FieldRegistry):
             row = read_record(connection, record_id)
             formats = json.loads(row["cell_formats_json"])
             return {"version": row["version"], "items": [
-                field_info(field) | (
-                    {"value": None, "format": None, "readOnly": True}
-                    if field.field_code in EXCLUDED_CONTACT_FIELDS else
-                    {"value": row[field.field_code], "format": (
-                        formats.get(field.field_code) if field.kind != FieldKind.TEXT else None
-                    )}
+                field_info(registry[code]) | {"subgroup": subgroup} | (
+                    {"value": None, "format": None, "readOnly": True} if code in EXCLUDED_CONTACT_FIELDS else
+                    {"value": row[code], "format": formats.get(code) if registry[code].kind != FieldKind.TEXT else None}
                 )
-                for field in groups[group_code]
+                for code, subgroup in groups[group_code].fields.items()
             ]}
 
     @router.patch("/api/records/{record_id:int}")
@@ -173,7 +171,7 @@ def records_router(database: Database, registry: FieldRegistry):
         with closing(database.connect()) as connection:
             read_record(connection, record_id)
             return history_rows(connection, limit=limit, cursor=cursor,
-                                filters=["record_id=?"], params=[record_id])
+                                filters=["c.record_id=?"], params=[record_id])
 
     @router.get("/api/history")
     def all_history(hospitalNo: str = Query("", max_length=256),
@@ -182,46 +180,10 @@ def records_router(database: Database, registry: FieldRegistry):
         conditions, params = [], []
         for name, value in (("hospital_no", hospitalNo.strip()), ("source", source)):
             if value:
-                conditions.append(f"{name} = ?")
+                conditions.append(f"c.{name} = ?")
                 params.append(value)
         with closing(database.connect()) as connection:
             return history_rows(connection, limit=limit, cursor=cursor,
                                 filters=conditions, params=params)
-
-    @router.get("/api/records/{record_id:int}/originals")
-    def originals(record_id: int, before: int | None = Query(None, ge=1)):
-        with closing(database.connect()) as connection:
-            read_record(connection, record_id)
-            rows = connection.execute(
-                "SELECT o.batch_id, o.row_number, b.filename, b.completed_at "
-                "FROM import_originals o JOIN import_batches b ON b.id=o.batch_id "
-                "WHERE o.record_id=? AND (? IS NULL OR o.batch_id<?) "
-                "ORDER BY o.batch_id DESC LIMIT 101", (record_id, before, before),
-            ).fetchall()
-            return {
-                "items": [{"batchId": row[0], "rowNumber": row[1], "filename": row[2],
-                           "importedAt": row[3]} for row in rows[:100]],
-                "nextCursor": rows[99]["batch_id"] if len(rows) > 100 else None,
-            }
-
-    @router.get("/api/records/{record_id:int}/originals/{batch_id:int}/{group_code}")
-    def original_group(record_id: int, batch_id: int, group_code: str):
-        if group_code not in groups:
-            raise HTTPException(404, "字段分组不存在")
-        with closing(database.connect()) as connection:
-            row = connection.execute(
-                "SELECT original_cells_json FROM import_originals WHERE record_id=? AND batch_id=?",
-                (record_id, batch_id),
-            ).fetchone()
-            if row is None:
-                raise HTTPException(404, "未找到该记录在此批次的原值")
-            original = json.loads(row[0])
-            return {"items": [
-                field_info(field) | {
-                    "original": None if field.field_code in EXCLUDED_CONTACT_FIELDS else original.get(field.field_code),
-                    "readOnly": field.field_code in EXCLUDED_CONTACT_FIELDS,
-                }
-                for field in groups[group_code]
-            ]}
 
     return router

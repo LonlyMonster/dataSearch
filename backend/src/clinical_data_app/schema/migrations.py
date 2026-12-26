@@ -13,7 +13,7 @@ def migrate(database: Database, registry: FieldRegistry) -> None:
             )
         """)
         versions = {row[0] for row in connection.execute("SELECT version FROM schema_migrations")}
-        if versions - {1, 2, 3, 4, 5, 6}:
+        if versions - {1, 2, 3, 4, 5, 6, 7, 8}:
             raise RuntimeError("数据库包含应用不支持的迁移版本")
         if 1 not in versions:
             create_schema(connection, registry)
@@ -66,3 +66,15 @@ def migrate(database: Database, registry: FieldRegistry) -> None:
                 )
             """)
             connection.execute("INSERT INTO schema_migrations (version) VALUES (6)")
+        if 7 not in versions:
+            connection.execute("""
+                CREATE TABLE export_presets (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL UNIQUE,
+                    field_codes_json TEXT NOT NULL
+                )
+            """)
+            connection.execute("INSERT INTO schema_migrations (version) VALUES (7)")
+        if 8 not in versions:
+            connection.execute("DROP TABLE IF EXISTS import_originals")
+            connection.execute("INSERT INTO schema_migrations (version) VALUES (8)")

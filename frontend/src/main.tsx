@@ -9,8 +9,9 @@ import { Login } from './Login';
 import { ChangePassword } from './ChangePassword';
 import { Imports } from './Imports';
 import { History } from './History';
+import { FieldMapping } from './FieldMapping';
 import { RecordDetail } from './RecordDetail';
-import { Records, type Search } from './Records';
+import { Records, type ExportQuery, type Search } from './Records';
 
 function App() {
   const [session, setSession] = useState<Session | null>(null);
@@ -116,7 +117,7 @@ function App() {
   const onExpired = useCallback((error: unknown) => {
     if (error instanceof ApiError && error.status === 401) expire();
   }, [expire]);
-  const exportRecords = useCallback(async (query: Search) => {
+  const exportRecords = useCallback(async (query: ExportQuery) => {
     try {
       await downloadResponse(await post('/api/exports', query, csrf), '住院数据.xlsx');
     } catch (error) {
@@ -169,8 +170,10 @@ function App() {
     {checking ? <p className="loading-session">正在检查会话…</p> : !session ? <Login onLogin={readSession} /> :
       <div className={page === 'records' && recordId !== null ? 'workspace workspace--record-detail' : 'workspace'}>
         <aside><nav aria-label="工作区">
-          {[['records', '住院记录'], ['imports', '导入 Excel'], ['history', '修改历史']].map(([key, text]) =>
-            <button type="button" key={key} aria-current={page === key ? 'page' : undefined} onClick={() => navigate(key)}>{text}</button>)}
+          {[['records', '住院记录'], ['history', '修改历史'],
+            ['field-mapping', '字段映射']].map(([key, text]) =>
+            <button type="button" key={key} aria-current={page === key || (key === 'records' && page === 'imports') ? 'page' : undefined}
+              onClick={() => navigate(key)}>{text}</button>)}
         </nav></aside>
         <main>
           <div hidden={page !== 'records' || recordId !== null}><Records search={search} fields={fields} revision={recordsRevision}
@@ -178,16 +181,18 @@ function App() {
             onImport={() => navigate('imports')} onOpenRecord={setRecordId} onExport={exportRecords} /></div>
           {page === 'records' && recordId !== null && <RecordDetail key={recordId} id={recordId} csrf={session.csrfToken}
             onBack={() => navigate('records')} onSaved={refreshRecords} onDirty={onDirty} onExpired={onExpired} />}
-          <div hidden={page !== 'imports'}><Imports csrf={session.csrfToken} onCommitted={refreshRecords} onExpired={onExpired} /></div>
+          <div hidden={page !== 'imports'}><Imports csrf={session.csrfToken} onCommitted={refreshRecords}
+            onBack={() => navigate('records')} onExpired={onExpired} /></div>
           {page === 'history' && <History key={recordsRevision} revision={recordsRevision} onExpired={onExpired} />}
+          {page === 'field-mapping' && <FieldMapping onExpired={onExpired} />}
         </main>
       </div>}
     <Modal className="help-modal" passiveModal open={help} modalHeading="使用说明" onRequestClose={() => setHelp(false)}>
       <div className="help-copy">
         <section><h3>查询住院记录</h3><p>输入姓名、住院号或手术名称，也可选择日期范围并添加组合条件，然后点击「查询」。表格左下角显示结果总数，右侧可翻页。连接中断后，请重新查询确认结果。</p></section>
         <section><h3>保存常用查询</h3><p>填写条件后，点击「另存为常用查询」并命名。下次从「常用查询」选择名称，系统会填入原条件并立即查询。</p></section>
-        <section><h3>编辑记录与查看历史</h3><p>点开一条住院记录，按分组填写后点击「保存修改」。可按导入批次查看原值，也可在右侧核对该记录的修改历史。</p></section>
-        <section><h3>导入与导出 Excel</h3><p>从左侧「导入 Excel」下载模板并上传数据。查看预检结果并修正问题后再确认导入。在住院记录页点击「导出 Excel」可下载当前查询的全部结果。清除条件后可导出全部记录。</p></section>
+        <section><h3>编辑记录与查看历史</h3><p>点开一条住院记录，按分组填写后点击「保存修改」。右侧可查看修改历史，Excel 导入的修改会标明文件名。</p></section>
+        <section><h3>导入与导出 Excel</h3><p>从住院记录页右上角进入「导入 Excel」，下载模板并上传数据。查看预检结果并修正问题后再确认导入。在住院记录页点击「导出 Excel」可下载当前查询的全部结果。清除条件后可导出全部记录。</p></section>
       </div>
     </Modal>
   </>;

@@ -22,8 +22,8 @@ const operationLabels = {
   download: '正在准备下载…',
 };
 
-export function Imports({ csrf, onCommitted, onExpired }: {
-  csrf: string; onCommitted: () => void; onExpired: (error: unknown) => void;
+export function Imports({ csrf, onCommitted, onBack, onExpired }: {
+  csrf: string; onCommitted: () => void; onBack: () => void; onExpired: (error: unknown) => void;
 }) {
   const [job, setJob] = useState<Job>();
   const [operation, setOperation] = useState<keyof typeof operationLabels | null>(null);
@@ -149,7 +149,8 @@ export function Imports({ csrf, onCommitted, onExpired }: {
               onClick={() => void download(`${jobPath}/errors.xlsx`, '导入问题清单.xlsx')}>下载问题清单</Button>}
           {job.status === 'ready' && <Button size="md" disabled={busy || (job.warnings > 0 && !confirmed)}
             onClick={() => void commit()}>确认导入</Button>}
-          {!running(job) && <Button kind={job.status === 'ready' ? 'secondary' : 'primary'} size="md" disabled={busy} onClick={() => void perform(async () => {
+          {job.status === 'committed' && <Button size="md" disabled={busy} onClick={onBack}>返回住院记录</Button>}
+          {!running(job) && <Button kind={['ready', 'committed'].includes(job.status) ? 'secondary' : 'primary'} size="md" disabled={busy} onClick={() => void perform(async () => {
             await request(jobPath!, { method: 'DELETE', headers });
             setJob(undefined);
           })}>导入其他文件</Button>}

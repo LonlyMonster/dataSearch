@@ -215,9 +215,13 @@ class ImportCoordinator:
                     "VALUES (?,?,?,?,'committed')",
                     (job.filename, job.file_hash, job.totalRows, job.warnings),
                 ).lastrowid
-                for entry in staged.execute("SELECT * FROM staged_rows ORDER BY row_number"):
+                rows = staged.execute(
+                    "SELECT row_number, values_json, formats_json, action, changes_json "
+                    "FROM staged_rows ORDER BY row_number"
+                )
+                for entry in rows:
                     row = ParsedRow(entry["row_number"], json.loads(entry["values_json"]),
-                                    json.loads(entry["formats_json"]), {})
+                                    json.loads(entry["formats_json"]))
                     result = self._merge(live, row, batch_id, entry, counters)
                     if result == "created" and new_count + counters["created"] > MAX_RECORDS:
                         raise ImportConflict("提交后将超过 100,000 条记录上限")
@@ -254,10 +258,10 @@ class ImportCoordinator:
         if old is None:
             columns = ",".join(f'"{name}"' for name in row.values if name in self.registry)
             placeholders = ",".join("?" for _ in row.values)
-            record_id = connection.execute(
+            connection.execute(
                 f"INSERT INTO records({columns},cell_formats_json,last_source) "
                 f"VALUES ({placeholders},?,'import')", (*row.values.values(), json_text(formats)),
-            ).lastrowid
+            )
         else:
             record_id = old["id"]
             if changes:
@@ -273,9 +277,5 @@ class ImportCoordinator:
                     ((record_id, hospital, code, self.registry[code].display_name, *change, batch_id)
                      for code, change in changes.items()),
                 )
-        connection.execute(
-            "INSERT INTO import_originals(batch_id,row_number,record_id,original_cells_json) VALUES (?,?,?,?)",
-            (batch_id, row.number, record_id, entry["original_cells_json"]),
-        )
         counters[action] += 1
         return action

@@ -46,7 +46,7 @@ class PreflightStore:
         connection.execute("""
             CREATE TABLE IF NOT EXISTS staged_rows (
                 row_number INTEGER PRIMARY KEY, hospital_no TEXT NOT NULL,
-                original_cells_json TEXT NOT NULL, values_json TEXT NOT NULL,
+                values_json TEXT NOT NULL,
                 formats_json TEXT NOT NULL, provided_fields_json TEXT NOT NULL,
                 action TEXT NOT NULL, changes_json TEXT NOT NULL
             )
@@ -57,10 +57,9 @@ class PreflightStore:
 
     def insert_row(self, connection, row: ParsedRow, action: str, changes: dict) -> None:
         connection.execute(
-            "INSERT INTO staged_rows VALUES (?,?,?,?,?,?,?,?)",
+            "INSERT INTO staged_rows VALUES (?,?,?,?,?,?,?)",
             (
                 row.number, row.values["col_013"],
-                json_text({code: asdict(cell) for code, cell in row.originals.items()}),
                 json_text(row.values), json_text(row.formats), json_text(sorted(row.values)),
                 action, json_text(changes),
             ),

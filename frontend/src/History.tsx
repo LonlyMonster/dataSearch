@@ -7,7 +7,7 @@ import { historyValue } from './record-format';
 type Event = {
   id: number; recordId: number; hospitalNo: string; fieldName: string;
   oldValue: string | null; newValue: string | null; oldFormat: string | null; newFormat: string | null;
-  source: 'manual' | 'import'; batchId: number | null; changedAt: string;
+  source: 'manual' | 'import'; batchId: number | null; changedAt: string; importFilename: string | null;
 };
 type Result = { items: Event[]; nextCursor: number | null };
 
@@ -65,15 +65,19 @@ export function History({ record, revision, onExpired }: {
         <strong>{item.fieldName}</strong>
         <p>{historyValue(item.oldValue, item.oldFormat)} → {historyValue(item.newValue, item.newFormat)}</p>
         <small>{item.source === 'manual' ? '人工编辑' : `Excel 导入 · 批次 ${item.batchId}`} · {changedAt(item.changedAt)}</small>
+        {item.source === 'import' && item.importFilename && <small className="history-import-file">
+          导入文件 {item.importFilename}
+        </small>}
       </li>)}
     </ol> : result.items.length > 0 && <div className="table-scroll">
       <table className="cds--data-table"><thead><tr>
-        {['住院号', '字段', '旧值', '新值', '来源', '批次', '修改时间'].map((label) => <th key={label} scope="col">{label}</th>)}
+        {['住院号', '字段', '旧值', '新值', '来源', '批次', '导入文件', '修改时间'].map((label) => <th key={label} scope="col">{label}</th>)}
       </tr></thead><tbody>
         {result.items.map((item) => <tr key={item.id}>
           <td>{item.hospitalNo}</td><td>{item.fieldName}</td>
           <td>{historyValue(item.oldValue, item.oldFormat)}</td><td>{historyValue(item.newValue, item.newFormat)}</td>
           <td>{item.source === 'manual' ? '人工编辑' : 'Excel 导入'}</td><td>{item.batchId ?? '—'}</td>
+          <td>{item.importFilename ?? '–'}</td>
           <td>{changedAt(item.changedAt)}</td>
         </tr>)}
       </tbody></table>

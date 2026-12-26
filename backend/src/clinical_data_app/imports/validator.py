@@ -6,7 +6,7 @@ from openpyxl.utils.datetime import WINDOWS_EPOCH, from_excel
 
 from clinical_data_app.fields.models import FieldDefinition, FieldKind
 
-from .models import OriginalCell
+from .models import WorkbookCell
 
 NUMBER_KINDS = {FieldKind.INTEGER, FieldKind.DECIMAL, FieldKind.MONEY, FieldKind.PERCENTAGE}
 NUMBER = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[Ee][+-]?[0-9]+)?")
@@ -72,7 +72,7 @@ def exact_number(text: str, integer: bool, number_format: str) -> str:
     return fixed
 
 
-def normalize_cell(field: FieldDefinition, cell: OriginalCell, epoch=WINDOWS_EPOCH):
+def normalize_cell(field: FieldDefinition, cell: WorkbookCell, epoch=WINDOWS_EPOCH):
     raw = cell.raw
     if cell.kind == "e" or (cell.formula is not None and not raw):
         raise ValueValidationError("单元格包含 Excel 错误或没有公式缓存值")
@@ -110,4 +110,4 @@ def normalize_value(field: FieldDefinition, raw: object):
     if isinstance(raw, float):
         raise ValueValidationError("请使用精确数值原串")
     kind = "n" if isinstance(raw, (int, Decimal)) else "s"
-    return normalize_cell(field, OriginalCell(None if raw is None else str(raw), kind))
+    return normalize_cell(field, WorkbookCell(None if raw is None else str(raw), kind))
