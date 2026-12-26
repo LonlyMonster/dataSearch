@@ -355,3 +355,151 @@ def test_saved_query_is_persisted_and_validated(context):
     assert replacement["id"] > second["id"]
     assert client.delete(target, headers=headers).status_code == 204
     assert {saved["id"] for saved in client.get(path).json()["items"]} == {item["id"], replacement["id"]}
+
+
+
+def test_draft_validation_search_conflicts_and_submission(context):
+    client, _, config = context
+    headers = HEADERS | {"X-CSRF-Token": login(client)}
+
+    def post(path, body):
+        return client.post("/api/" + path, headers=headers, json=body)
+
+    number = {"hospitalNo": "000123"}
+    draft_id = post("drafts", number).json()["id"]
+    path = f"drafts/{draft_id}"
+    assert post("drafts/check", number).json()["draftId"] == draft_id
+    assert post("drafts", number).status_code == 409
+    assert post("records/search", {}).json()["total"] == 0
+    detail = client.get("/api/" + path).json()
+    assert len(detail["groups"]) == 24
+    assert sum(len(group["items"]) for group in detail["groups"]) == 624
+
+    def save(group, revision, values):
+        return client.patch(f"/api/{path}/groups/{group}", headers=headers,
+                            json={"values": values, "revision": revision})
+
+    result = save("patient_basic", 0, {"col_002": "测试甲", "col_015": "待测"}).json()
+    assert result["values"]["col_015"] == "待测" and "col_015" in result["errors"]
+    assert save("patient_basic", 0, {"col_002": "过期"}).status_code == 409
+    assert save("patient_basic", 1, {"col_007": "不可写"}).status_code == 422
+    assert save("hospitalization", 0, {"col_016": "2026-01-05"}).status_code == 200
+    assert post(path + "/submit?version=2", {}).status_code == 409
+    assert post(path + "/submit?version=3", {}).status_code == 422
+    result = post("drafts/search", {"keyword": "测试", "owner": "test", "sortField": "col_015"}).json()
+    assert result["items"][0]["values"]["invalid"] == 1
+    assert result["items"][0]["values"]["filled"] == "2/24"
+    save("patient_basic", 1, {"col_015": "1980-09-12"})
+    result = post(path + "/submit?version=4", {}).json()
+    assert result["hospitalNo"] == "000123"
+    assert post("drafts/search", {}).json()["total"] == 0
+    assert post(path + "/submit?version=4", {}).status_code == 404
+    assert client.get("/api/history").json()["items"] == []
+    record = "/api/records/" + str(result["id"])
+    assert client.get(record).json()["creator"] == "test"
+    client.patch(record, headers=headers, json={"version": 1, "values": {"col_002": "修改"}})
+    assert client.get("/api/history?actor=test").json()["items"][0]["actor"] == "test"
+    assert post("drafts", number).status_code == 409
+    draft_id = post("drafts", {"hospitalNo": "B"}).json()["id"]
+    path = f"drafts/{draft_id}"
+    with Database(config.database_path).transaction() as db:
+        db.execute("INSERT INTO records(col_013,last_source) VALUES ('B','import')")
+    assert post(path + "/submit?version=1", {}).status_code == 409
+    assert save("hospitalization", 0, {"col_013": "C"}).status_code == 200
+    assert post(path + "/submit?version=2", {}).status_code == 200
+
+
+def test_user_isolation_and_admin_takeover(context):
+    client, _, config = context
+    admin = HEADERS | {"X-CSRF-Token": login(client)}
+    account = {"username": "nurse", "password": "initial123", "role": "user"}
+    user_id = client.post("/api/users", headers=admin, json=account).json()["id"]
+    user_path = f"/api/users/{user_id}"
+    client.post("/api/drafts", headers=admin, json={"hospitalNo": "A"})
+    with Database(config.database_path).transaction() as db:
+        db.execute("INSERT INTO records(col_013) VALUES ('R1')")
+        # A draft owned by a user before the read-only role was introduced.
+        db.execute("INSERT INTO drafts(owner_id,editor,updated,col_013,filled) "
+                   "VALUES (?, 'nurse', CURRENT_TIMESTAMP, 'B', 1)", (user_id,))
+    presets = "/api/export-settings/presets"
+    queries = "/api/saved-queries"
+    preset = {"name": "常用", "fieldCodes": ["col_013"]}
+    query = {"name": "常用", "conditions": {"keyword": "R1"}}
+    admin_preset = client.post(presets, headers=admin, json=preset).json()
+    admin_query = client.post(queries, headers=admin, json=query).json()
+
+    def signin(password):
+        client.post("/api/auth/captcha", headers=HEADERS)
+        response = client.post("/api/auth/login", headers=HEADERS, json={
+            "username": "nurse", "password": password, "captcha": "AAAA",
+        })
+        assert response.status_code == 200
+        return HEADERS | {"X-CSRF-Token": client.get("/api/session").json()["csrfToken"]}
+
+    first = signin("initial123")
+    assert client.get("/api/session").json()["mustChange"]
+    assert client.get("/api/fields").status_code == 403
+    assert client.post("/api/auth/password", headers=first, json={
+        "currentPassword": "initial123", "newPassword": "changed123",
+    }).status_code == 204
+    normal = signin("changed123")
+    for path in ("users", "imports/template.xlsx", "drafts/1", "drafts/2", "history",
+                 "records/1/history", "field-mapping", "saved-queries?scope=drafts"):
+        assert client.get("/api/" + path).status_code == 403
+    for path in ("drafts/search", "drafts", "drafts/check", "drafts/2/submit?version=1"):
+        assert client.post("/api/" + path, headers=normal, json={}).status_code == 403
+    assert client.patch("/api/records/1", headers=normal, json={
+        "version": 1, "values": {"col_013": "R2"},
+    }).status_code == 403
+    assert client.get("/api/records/1").json()["hospitalNo"] == "R1"
+    assert client.get("/api/records/1/groups/hospitalization").status_code == 200
+    assert client.post("/api/records/search", headers=normal, json={}).json()["total"] == 1
+    for options in ({}, {"keyword": "R1", "fieldCodes": ["col_013"]}):
+        assert client.post("/api/exports", headers=normal, json=options).status_code == 200
+    assert client.get("/api/export-settings").json()["presets"] == []
+    assert client.get(queries).json()["items"] == []
+    personal = client.post(presets, headers=normal, json=preset).json()
+    personal_query = client.post(queries, headers=normal, json=query).json()
+    client.delete(f"{presets}/{admin_preset['id']}", headers=normal)
+    client.delete(f"{queries}/{admin_query['id']}", headers=normal)
+    admin = HEADERS | {"X-CSRF-Token": login(client)}
+    assert client.get("/api/export-settings").json()["presets"] == [admin_preset]
+    assert client.get(queries).json()["items"] == [admin_query]
+    client.delete(f"{presets}/{personal['id']}", headers=admin)
+    client.delete(f"{queries}/{personal_query['id']}", headers=admin)
+    signin("changed123")
+    assert client.get("/api/export-settings").json()["presets"] == [personal]
+    assert client.get(queries).json()["items"] == [personal_query]
+    admin = HEADERS | {"X-CSRF-Token": login(client)}
+    assert client.patch(user_path, headers=admin, json={"enabled": False}).status_code == 204
+    assert client.delete(user_path, headers=admin).status_code == 204
+    assert client.post("/api/users", headers=admin, json=account).json()["id"] != user_id
+    result = client.post("/api/drafts/search", headers=admin, json={"owner": "nurse"}).json()
+    assert result["items"][0]["values"]["owner"] == "nurse（已删除）"
+    assert client.delete("/api/drafts/2?version=1", headers=admin).status_code == 204
+    with closing(Database(config.database_path).connect()) as db:
+        assert db.execute("SELECT actor FROM draft_deletions").fetchone()[0] == "test"
+
+
+
+def test_default_admin_first_login_and_restart(tmp_path, monkeypatch):
+    monkeypatch.delenv("CLINICAL_ADMIN_PASSWORD_HASH", raising=False)
+    monkeypatch.setattr("clinical_data_app.security.secrets.choice", lambda _choices: "A")
+    config = AppConfig("127.0.0.1", 8765, tmp_path, tmp_path / "test.db", tmp_path / "preflight")
+    for password, forced in [("admin123", True), ("updated123", False)]:
+        with TestClient(main.create_app(config, origin=ORIGIN), base_url=ORIGIN) as client:
+            client.post("/api/auth/captcha", headers=HEADERS)
+            result = client.post("/api/auth/login", headers=HEADERS, json={
+                "username": "admin", "password": password, "captcha": "AAAA",
+            })
+            assert result.status_code == 200
+            session = client.get("/api/session").json()
+            assert session["mustChange"] is forced
+            if forced:
+                assert client.get("/api/users").status_code == 403
+                headers = HEADERS | {"X-CSRF-Token": session["csrfToken"]}
+                assert client.post("/api/auth/password", headers=headers, json={
+                    "currentPassword": password, "newPassword": "updated123",
+                }).status_code == 204
+            else:
+                assert client.get("/api/users").status_code == 200

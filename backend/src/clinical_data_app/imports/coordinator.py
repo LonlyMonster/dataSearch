@@ -40,6 +40,7 @@ class Job:
     warnings: int = 0
     file_hash: str = ""
     message: str | None = None
+    actor: str | None = None
     batchId: int | None = None
     issuePreview: list[dict[str, str | int]] = field(default_factory=list)
 
@@ -125,7 +126,7 @@ class ImportCoordinator:
                     connection.execute("SELECT issue_json FROM issues ORDER BY id"), self.directory,
                 )
 
-    def commit(self, job_id: str, warnings_confirmed: bool) -> Job:
+    def commit(self, job_id: str, warnings_confirmed: bool, actor: str | None = None) -> Job:
         with self.lock:
             job = self.jobs[job_id]
             if job.status in {"committing", "committed"}:
@@ -134,6 +135,7 @@ class ImportCoordinator:
                 raise ImportConflict("只有校验通过的任务可以提交")
             if job.warnings and not warnings_confirmed:
                 raise ImportConflict("请先确认校验警告")
+            job.actor = actor
             job.status = "committing"
             self.executor.submit(self._commit_worker, job)
             return replace(job)
@@ -211,9 +213,9 @@ class ImportCoordinator:
             with closing(self.store.database(job.preflightId).connect()) as staged, self.database.transaction() as live:
                 new_count = live.execute("SELECT COUNT(*) FROM records").fetchone()[0]
                 batch_id = live.execute(
-                    "INSERT INTO import_batches(filename,file_hash,total_rows,warnings,status) "
-                    "VALUES (?,?,?,?,'committed')",
-                    (job.filename, job.file_hash, job.totalRows, job.warnings),
+                    "INSERT INTO import_batches(filename,file_hash,total_rows,warnings,actor,status) "
+                    "VALUES (?,?,?,?,?,'committed')",
+                    (job.filename, job.file_hash, job.totalRows, job.warnings, job.actor),
                 ).lastrowid
                 rows = staged.execute(
                     "SELECT row_number, values_json, formats_json, action, changes_json "
@@ -259,8 +261,9 @@ class ImportCoordinator:
             columns = ",".join(f'"{name}"' for name in row.values if name in self.registry)
             placeholders = ",".join("?" for _ in row.values)
             connection.execute(
-                f"INSERT INTO records({columns},cell_formats_json,last_source) "
-                f"VALUES ({placeholders},?,'import')", (*row.values.values(), json_text(formats)),
+                f"INSERT INTO records({columns},cell_formats_json,last_source,creator) "
+                f"VALUES ({placeholders},?,'import',(SELECT actor FROM import_batches WHERE id=?))",
+                (*row.values.values(), json_text(formats), batch_id),
             )
         else:
             record_id = old["id"]

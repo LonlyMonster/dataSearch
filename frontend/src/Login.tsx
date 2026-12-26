@@ -60,7 +60,7 @@ export function Login({ onLogin }: { onLogin: () => Promise<void> }) {
     <form onSubmit={submit} className="login-form">
       <h1>登录临床数据工作台</h1>
       {error && <SystemNotification kind="error" title={error} />}
-      <TextInput id="username" name="username" labelText="管理员账号" autoComplete="username" required />
+      <TextInput id="username" name="username" labelText="账号" autoComplete="username" required />
       <TextInput id="password" name="password" labelText="密码" type="password" autoComplete="current-password" required />
       <div className="captcha-row">
         <TextInput id="captcha" labelText="图形验证码" value={code} onChange={(event) => setCode(event.target.value)} maxLength={4} required />

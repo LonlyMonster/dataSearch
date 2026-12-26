@@ -2,7 +2,8 @@ import { Modal, PasswordInput } from '@carbon/react';
 import { useState } from 'react';
 import { post } from './api';
 
-export function ChangePassword({ csrf, onClose, onChanged, onExpired }: {
+export function ChangePassword({ forced, csrf, onClose, onChanged, onExpired }: {
+  forced?: boolean;
   csrf: string;
   onClose: () => void;
   onChanged: () => void;
@@ -31,8 +32,8 @@ export function ChangePassword({ csrf, onClose, onChanged, onExpired }: {
     }
   }
 
-  return <Modal className="filter-modal" size="sm" open modalHeading="修改密码"
-    primaryButtonText={pending ? '正在保存' : '保存密码'} secondaryButtonText="取消"
+  return <Modal className="filter-modal" size="sm" open modalHeading={forced ? '首次登录或密码重置后，请修改密码' : '修改密码'}
+    primaryButtonText={pending ? '正在保存' : '保存密码'} secondaryButtonText={forced ? '退出登录' : '取消'}
     primaryButtonDisabled={pending || !currentPassword || !newPassword || !confirmation}
     selectorPrimaryFocus="#current-password"
     onRequestSubmit={() => void submit()} onRequestClose={() => { if (!pending) onClose(); }}>

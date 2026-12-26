@@ -5,7 +5,7 @@ import { request } from './api';
 import { historyValue } from './record-format';
 
 type Event = {
-  id: number; recordId: number; hospitalNo: string; fieldName: string;
+  actor?: string; id: number; recordId: number; hospitalNo: string; fieldName: string;
   oldValue: string | null; newValue: string | null; oldFormat: string | null; newFormat: string | null;
   source: 'manual' | 'import'; batchId: number | null; changedAt: string; importFilename: string | null;
 };
@@ -18,7 +18,7 @@ function changedAt(value: string) {
 export function History({ record, revision, onExpired }: {
   record?: number; revision: number; onExpired: (error: unknown) => void;
 }) {
-  const [draft, setDraft] = useState({ hospital: '', source: '' });
+  const [draft, setDraft] = useState({ hospital: '', source: '', actor: '' });
   const [query, setQuery] = useState(draft);
   const [result, setResult] = useState<Result>({ items: [], nextCursor: null });
   const [error, setError] = useState('');
@@ -28,6 +28,7 @@ export function History({ record, revision, onExpired }: {
     const abort = new AbortController();
     const parameters = new URLSearchParams({ limit: record ? '20' : '50' });
     if (!record && query.hospital.trim()) parameters.set('hospitalNo', query.hospital.trim());
+    if (!record && query.actor.trim()) parameters.set('actor', query.actor.trim());
     if (!record && query.source) parameters.set('source', query.source);
     if (cursor !== null) parameters.set('cursor', String(cursor));
     setError('');
@@ -49,6 +50,8 @@ export function History({ record, revision, onExpired }: {
       <form className="history-filters" onSubmit={(event) => { event.preventDefault(); setCursor(null); setQuery({ ...draft }); }}>
         <TextInput id="history-hospital" labelText="住院号" value={draft.hospital}
           onChange={(event) => setDraft({ ...draft, hospital: event.target.value })} />
+        <TextInput id="history-actor" labelText="操作人" value={draft.actor}
+          onChange={(event) => setDraft({ ...draft, actor: event.target.value })} />
         <Select id="history-source" labelText="来源" value={draft.source}
           onChange={(event) => setDraft({ ...draft, source: event.target.value })}>
           <SelectItem value="" text="全部来源" /><SelectItem value="manual" text="人工编辑" />
@@ -64,20 +67,21 @@ export function History({ record, revision, onExpired }: {
       {result.items.map((item) => <li key={item.id}>
         <strong>{item.fieldName}</strong>
         <p>{historyValue(item.oldValue, item.oldFormat)} → {historyValue(item.newValue, item.newFormat)}</p>
-        <small>{item.source === 'manual' ? '人工编辑' : `Excel 导入 · 批次 ${item.batchId}`} · {changedAt(item.changedAt)}</small>
+        <small>{item.source === 'manual' ? '人工编辑' : `Excel 导入 · 批次 ${item.batchId}`} · {item.actor || '—'} · {changedAt(item.changedAt)}</small>
         {item.source === 'import' && item.importFilename && <small className="history-import-file">
           导入文件 {item.importFilename}
         </small>}
       </li>)}
     </ol> : result.items.length > 0 && <div className="table-scroll">
       <table className="cds--data-table"><thead><tr>
-        {['住院号', '字段', '旧值', '新值', '来源', '批次', '导入文件', '修改时间'].map((label) => <th key={label} scope="col">{label}</th>)}
+        {['住院号', '字段', '旧值', '新值', '来源', '批次', '导入文件', '操作人', '修改时间'].map((label) => <th key={label} scope="col">{label}</th>)}
       </tr></thead><tbody>
         {result.items.map((item) => <tr key={item.id}>
           <td>{item.hospitalNo}</td><td>{item.fieldName}</td>
           <td>{historyValue(item.oldValue, item.oldFormat)}</td><td>{historyValue(item.newValue, item.newFormat)}</td>
           <td>{item.source === 'manual' ? '人工编辑' : 'Excel 导入'}</td><td>{item.batchId ?? '—'}</td>
           <td>{item.importFilename ?? '–'}</td>
+          <td>{item.actor || '—'}</td>
           <td>{changedAt(item.changedAt)}</td>
         </tr>)}
       </tbody></table>

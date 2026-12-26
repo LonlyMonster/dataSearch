@@ -15,12 +15,14 @@ from PIL import Image, ImageDraw, ImageFont
 from pydantic import BaseModel, Field
 from starlette.staticfiles import StaticFiles
 
+from .accounts import seed_admin, users_router
 from .api.downloads import TemporaryDownload
 from .api.export_settings import export_settings_router
 from .api.imports import XLSX, imports_router
 from .api.saved_queries import saved_queries_router
 from .config import AppConfig
 from .database import Database
+from .drafts import drafts_router
 from .export_service import ExportError, ExportRequest, build_export
 from .fields.columns import EXCLUDED_CONTACT_FIELDS
 from .fields.record_layout import load_record_layout
@@ -80,7 +82,12 @@ def create_app(
     config = config or AppConfig.from_environment()
     if config.host != "127.0.0.1":
         raise ValueError("应用仅允许绑定 127.0.0.1")
-    auth_provider = auth_provider or AdminCredentials.from_environment()
+    bootstrap = auth_provider is None
+    if auth_provider is None:
+        if "CLINICAL_ADMIN_PASSWORD_HASH" in os.environ:
+            auth_provider = AdminCredentials.from_environment()
+        else:
+            auth_provider = AdminCredentials.from_hash("admin", encode_password("admin123"))
     origin = origin or os.environ["CLINICAL_HTTPS_ORIGIN"]
     url = urlsplit(origin)
     if (
@@ -96,7 +103,6 @@ def create_app(
     imports = ImportCoordinator(database, registry, config.preflight_dir)
     export_lock = Lock()
     credential_lock = Lock()
-    credentials = auth_provider
 
     async def expire_staging():
         while True:
@@ -105,14 +111,8 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_app):
-        nonlocal credentials
         migrate(database, registry)
-        with closing(database.connect()) as connection:
-            saved = connection.execute(
-                "SELECT password_hash FROM admin_password WHERE username = ?", (auth_provider.username,),
-            ).fetchone()
-            if saved is not None:
-                credentials = AdminCredentials.from_hash(auth_provider.username, saved[0])
+        seed_admin(database, auth_provider, bootstrap)
         imports.cleanup()
         expiry = create_task(expire_staging())
         try:
@@ -124,6 +124,8 @@ def create_app(
             await to_thread(imports.close)
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app.include_router(users_router(database))
+    app.include_router(drafts_router(database, display_registry, record_groups))
     app.include_router(imports_router(imports, registry_path.parent / "template/项目.xlsx"))
     app.include_router(records_router(database, display_registry, record_groups))
     app.include_router(saved_queries_router(database, registry))
@@ -144,6 +146,27 @@ def create_app(
                 session = store.get_session(token)
                 if session is None:
                     raise HTTPException(401, "会话已失效，请重新登录")
+                with closing(database.connect()) as db:
+                    user = db.execute("SELECT id, username, role, must_change, generation FROM users "
+                                      "WHERE id=? AND generation=? AND enabled=1 AND deleted=0",
+                                      session[2:]).fetchone()
+                if not user:
+                    raise HTTPException(401, "账号状态已更新，请重新登录")
+                request.state.user = user
+                if user["must_change"] and path not in {
+                    "/api/session", "/api/session/activity", "/api/auth/password", "/api/auth/logout"
+                }:
+                    raise HTTPException(403, "请先修改初始密码")
+                if user["role"] != "admin":
+                    admin_only = path.startswith((
+                        "/api/users", "/api/imports", "/api/drafts", "/api/history", "/api/field-mapping"
+                    ))
+                    if path.startswith("/api/records/"):
+                        admin_only = path.rstrip("/").endswith("/history") or request.method == "PATCH"
+                    if path.startswith("/api/saved-queries"):
+                        admin_only = request.query_params.get("scope") == "drafts"
+                    if admin_only:
+                        raise HTTPException(403, "仅管理员可操作")
                 if request.method not in {"GET", "HEAD", "OPTIONS"}:
                     verify_origin(request)
                     supplied = request.headers.get("x-csrf-token", "")
@@ -187,10 +210,14 @@ def create_app(
         if not store.consume_challenge(request.cookies.get(CAPTCHA_COOKIE, ""), body.captcha):
             raise HTTPException(401, "账号、密码或验证码无效")
         with credential_lock:
-            if not credentials.verify(body.username, body.password):
+            with closing(database.connect()) as db:
+                user = db.execute("SELECT * FROM users WHERE username=? AND deleted=0 AND enabled=1",
+                                  (body.username,)).fetchone()
+            credentials = AdminCredentials.from_hash(user["username"], user["password_hash"]) if user else auth_provider
+            if not credentials.verify(body.username, body.password) or not user:
                 raise HTTPException(401, "账号、密码或验证码无效")
             try:
-                token = store.start_session(request.cookies.get(SESSION_COOKIE, ""))
+                token = store.start_session(request.cookies.get(SESSION_COOKIE, ""), user["id"], user["generation"])
             except CapacityExceeded:
                 raise HTTPException(429, "登录请求过多，请稍后重试") from None
         response.set_cookie(SESSION_COOKIE, token, secure=True, httponly=True, samesite="strict")
@@ -201,7 +228,9 @@ def create_app(
         session = store.get_session(request.cookies.get(SESSION_COOKIE, ""), active=active)
         if session is None:
             raise HTTPException(401, "会话已失效，请重新登录")
-        return {"csrfToken": session[0], "remainingMs": session[1]}
+        user = request.state.user
+        return {"csrfToken": session[0], "remainingMs": session[1], "id": user["id"],
+                "username": user["username"], "role": user["role"], "mustChange": bool(user["must_change"])}
 
     @app.get("/api/session")
     def session(request: Request):
@@ -219,22 +248,20 @@ def create_app(
 
     @app.post("/api/auth/password", status_code=204)
     def change_password(body: PasswordChangeRequest, request: Request, response: Response):
-        nonlocal credentials
         if not body.newPassword.strip() or body.newPassword == body.currentPassword:
             raise HTTPException(422, "新密码不能全为空白，也不能与当前密码相同")
-        with credential_lock:
-            current_session(request)
-            if not credentials.verify(credentials.username, body.currentPassword):
+        user = request.state.user
+        with credential_lock, database.transaction() as db:
+            row = db.execute("SELECT password_hash FROM users WHERE id=? AND generation=?",
+                             (user["id"], user["generation"])).fetchone()
+            if not row:
+                raise HTTPException(401, "请重新登录")
+            credentials = AdminCredentials.from_hash(user["username"], row[0])
+            if not credentials.verify(user["username"], body.currentPassword):
                 raise HTTPException(422, "当前密码不正确")
-            encoded = encode_password(body.newPassword)
-            with database.transaction() as connection:
-                connection.execute(
-                    "INSERT INTO admin_password(username, password_hash) VALUES (?, ?) "
-                    "ON CONFLICT(username) DO UPDATE SET password_hash=excluded.password_hash",
-                    (credentials.username, encoded),
-                )
-            credentials = AdminCredentials.from_hash(credentials.username, encoded)
-            store.end_all_sessions()
+            db.execute("UPDATE users SET password_hash=?,must_change=0,generation=generation+1 WHERE id=?",
+                       (encode_password(body.newPassword), user["id"]))
+        store.end_session(request.cookies.get(SESSION_COOKIE, ""))
         response.delete_cookie(SESSION_COOKIE, secure=True, httponly=True, samesite="strict")
 
     @app.get("/api/fields")

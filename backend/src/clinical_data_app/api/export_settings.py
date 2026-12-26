@@ -2,7 +2,7 @@ import json
 import sqlite3
 from contextlib import closing
 
-from fastapi import APIRouter, HTTPException, Response
+from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import Field
 
 from ..export_service import ExportError, export_field_name, selectable_fields, selected_fields
@@ -27,9 +27,12 @@ def export_settings_router(database, registry, groups):
     ]
 
     @router.get("")
-    def settings():
+    def settings(request: Request):
         with closing(database.connect()) as connection:
-            rows = connection.execute("SELECT id, name, field_codes_json FROM export_presets ORDER BY id DESC")
+            rows = connection.execute(
+                "SELECT id, name, field_codes_json FROM export_presets WHERE owner_id=? ORDER BY id DESC",
+                (request.state.user["id"],),
+            )
             presets = [
                 {"id": row["id"], "name": row["name"], "fieldCodes": json.loads(row["field_codes_json"])}
                 for row in rows
@@ -37,7 +40,7 @@ def export_settings_router(database, registry, groups):
         return {"fields": fields, "presets": presets}
 
     @router.post("/presets", status_code=201)
-    def save_preset(body: ExportPresetRequest):
+    def save_preset(request: Request, body: ExportPresetRequest):
         name = body.name.strip()
         if not name:
             raise HTTPException(422, "请输入常用导出字段名称")
@@ -48,8 +51,8 @@ def export_settings_router(database, registry, groups):
         with database.transaction() as connection:
             try:
                 identifier = connection.execute(
-                    "INSERT INTO export_presets (name, field_codes_json) VALUES (?, ?)",
-                    (name, json_text(codes)),
+                    "INSERT INTO export_presets (owner_id, name, field_codes_json) VALUES (?, ?, ?)",
+                    (request.state.user["id"], name, json_text(codes)),
                 ).lastrowid
             except sqlite3.IntegrityError as error:
                 if error.sqlite_errorcode == sqlite3.SQLITE_CONSTRAINT_UNIQUE:
@@ -58,9 +61,10 @@ def export_settings_router(database, registry, groups):
         return {"id": identifier, "name": name, "fieldCodes": codes}
 
     @router.delete("/presets/{preset_id:int}", status_code=204)
-    def delete_preset(preset_id: int):
+    def delete_preset(request: Request, preset_id: int):
         with database.transaction() as connection:
-            connection.execute("DELETE FROM export_presets WHERE id = ?", (preset_id,))
+            connection.execute("DELETE FROM export_presets WHERE id=? AND owner_id=?",
+                               (preset_id, request.state.user["id"]))
         return Response(status_code=204)
 
     return router

@@ -6,13 +6,30 @@ import { History } from './History';
 import { displayValue, recordFieldLabel, storedValue } from './record-format';
 
 type Group = { code: string; name: string; size: number };
-type Detail = { version: number; hospitalNo: string; name: string | null; groups: Group[] };
-type Field = {
+type Detail = { creator?: string; createdAt?: string; version: number; hospitalNo: string; name: string | null; groups: Group[] };
+export type Field = {
   fieldCode: string; displayName: string; subgroup?: string | null; readOnly?: boolean;
   kind: string; required: boolean;
   value: string | null; format: string | null; options: Record<string, string>;
 };
-function RecordFields({ items, renderField, errors }: {
+export function RecordInput({ field, value, error, disabled, onChange, onBlur, markRequired }: {
+  field: Field; value: string; error?: string; disabled: boolean; markRequired?: boolean;
+  onChange: (value: string) => void; onBlur?: () => void;
+}) {
+  const properties = {
+    id: field.fieldCode, value, disabled, required: field.required,
+    labelText: recordFieldLabel(field.displayName) + (markRequired && field.required ? '（必填）' : ''),
+    invalid: Boolean(error), invalidText: error, onBlur,
+    onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => onChange(event.target.value),
+  };
+  return field.kind === 'enum' ? <Select {...properties} disabled={disabled || field.readOnly}>
+    <SelectItem value="" text="请选择" />
+    {Object.entries(field.options).map(([code, label]) => <SelectItem key={code} value={code} text={label} />)}
+  </Select> : <TextInput {...properties} readOnly={field.readOnly}
+    type={field.kind === 'date' ? 'date' : 'text'} helperText={field.format?.endsWith('%') ? '单位 %' : undefined} />;
+}
+
+export function RecordFields({ items, renderField, errors }: {
   items: Field[];
   renderField: (field: Field) => ReactNode;
   errors: Record<string, string>;
@@ -41,7 +58,8 @@ function RecordFields({ items, renderField, errors }: {
   </div>;
 }
 
-export function RecordDetail({ id, csrf, onBack, onSaved, onDirty, onExpired }: {
+export function RecordDetail({ id, csrf, readOnly = false, onBack, onSaved, onDirty, onExpired }: {
+  readOnly?: boolean;
   id: number; csrf: string; onBack: () => void; onSaved: () => void;
   onDirty: (dirty: boolean) => void; onExpired: (error: unknown) => void;
 }) {
@@ -91,6 +109,7 @@ export function RecordDetail({ id, csrf, onBack, onSaved, onDirty, onExpired }: 
   }, [base, selection, detail, fields, conflict, onExpired]);
 
   function edit(field: Field, value: string) {
+    if (readOnly || field.readOnly) return;
     const initial = displayValue(field.value, field.format);
     setErrors((previous) => {
       const next = { ...previous };
@@ -114,7 +133,7 @@ export function RecordDetail({ id, csrf, onBack, onSaved, onDirty, onExpired }: 
   }
 
   async function save() {
-    if (!detail || !dirty || saving || conflict) return;
+    if (readOnly || !detail || !dirty || saving || conflict) return;
     setSaving(true); setMessage(''); setErrors({}); setSuccess('');
     try {
       const allFields = Object.values(groups).flat();
@@ -145,19 +164,19 @@ export function RecordDetail({ id, csrf, onBack, onSaved, onDirty, onExpired }: 
           返回住院记录
         </Button>
         <h1 id="record-detail-heading">{detail?.name || '住院记录详情'}</h1>
-        {detail && <p>住院号 {detail.hospitalNo}</p>}
+        {detail && <p>住院号 {detail.hospitalNo}{detail.creator && <span> · 创建人 {detail.creator} · {new Date(detail.createdAt + 'Z').toLocaleString('zh-CN')}</span>}</p>}
       </div>
       <div className="page-actions">
         {conflict && <Button kind="tertiary" onClick={reload}>重新载入</Button>}
-        <Button onClick={() => void save()} disabled={!dirty || !detail || saving || conflict}>
+        {!readOnly && <Button onClick={() => void save()} disabled={!dirty || !detail || saving || conflict}>
           {saving ? '正在保存' : '保存修改'}
-        </Button>
+        </Button>}
       </div>
     </header>
     {message && <SystemNotification kind="error" title={message} />}
     {success && <SystemNotification kind="success" title={success} />}
     {!detail && !message && <p role="status">正在载入住院记录…</p>}
-    {detail && <div className="record-detail">
+    {detail && <div className={readOnly ? 'record-detail record-detail--readonly' : 'record-detail'}>
       <nav className="record-groups" aria-label="字段分组">
         {detail.groups.map((group) => <Button key={group.code} kind="ghost" size="sm"
           aria-current={group.code === selection ? 'true' : undefined}
@@ -169,21 +188,11 @@ export function RecordDetail({ id, csrf, onBack, onSaved, onDirty, onExpired }: 
         <h2 id="record-fields-heading">{detail.groups.find((group) => group.code === selection)?.name}</h2>
         {fields ? <RecordFields items={fields} errors={errors} renderField={(field) => {
             const value = field.fieldCode in edits ? edits[field.fieldCode] ?? '' : displayValue(field.value, field.format);
-            const properties = {
-              id: field.fieldCode, labelText: recordFieldLabel(field.displayName), value,
-              required: field.required, disabled: saving || conflict,
-              invalid: Boolean(errors[field.fieldCode]), invalidText: errors[field.fieldCode],
-              onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => edit(field, event.target.value),
-            };
-            return field.kind === 'enum' ? <Select key={field.fieldCode} {...properties}>
-              <SelectItem value="" text="请选择" />
-              {Object.entries(field.options).map(([code, label]) => <SelectItem key={code} value={code} text={label} />)}
-            </Select> : <TextInput key={field.fieldCode} {...properties} readOnly={field.readOnly}
-              type={field.kind === 'date' ? 'date' : 'text'}
-              helperText={field.format?.endsWith('%') ? '单位 %' : undefined} />;
+            return <RecordInput key={field.fieldCode} field={readOnly ? { ...field, readOnly: true } : field} value={value}
+              error={errors[field.fieldCode]} disabled={saving || conflict} onChange={(input) => edit(field, input)} />;
           }} /> : !conflict && <p role="status">正在载入字段…</p>}
       </div>
-      <History key={revision} record={id} revision={revision} onExpired={onExpired} />
+      {!readOnly && <History key={revision} record={id} revision={revision} onExpired={onExpired} />}
     </div>}
   </section>;
 }

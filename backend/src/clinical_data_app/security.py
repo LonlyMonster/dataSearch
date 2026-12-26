@@ -46,6 +46,8 @@ class AdminCredentials:
 class Session:
     csrf_token: str
     expires_at: float
+    user_id: int
+    generation: int
 
 
 class CapacityExceeded(Exception):
@@ -82,7 +84,7 @@ class AuthStore:
                 and hmac.compare_digest(challenge[0].encode(), code.strip().upper().encode())
             )
 
-    def start_session(self, previous: str) -> str:
+    def start_session(self, previous: str, user_id: int = 0, generation: int = 0) -> str:
         with self._lock:
             now = self.clock()
             self._sessions = {
@@ -92,10 +94,10 @@ class AuthStore:
             if len(self._sessions) >= 128:
                 raise CapacityExceeded
             token = secrets.token_urlsafe(32)
-            self._sessions[token] = Session(secrets.token_urlsafe(32), now + SESSION_SECONDS)
+            self._sessions[token] = Session(secrets.token_urlsafe(32), now + SESSION_SECONDS, user_id, generation)
             return token
 
-    def get_session(self, token: str, *, active: bool = False) -> tuple[str, int] | None:
+    def get_session(self, token: str, *, active: bool = False) -> tuple[str, int, int, int] | None:
         with self._lock:
             session = self._sessions.get(token)
             now = self.clock()
@@ -104,7 +106,8 @@ class AuthStore:
                 return None
             if active:
                 session.expires_at = now + SESSION_SECONDS
-            return session.csrf_token, int((session.expires_at - now) * 1000)
+            return (session.csrf_token, int((session.expires_at - now) * 1000),
+                    session.user_id, session.generation)
 
     def end_session(self, token: str) -> None:
         with self._lock:

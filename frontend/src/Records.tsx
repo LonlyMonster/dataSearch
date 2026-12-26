@@ -9,13 +9,13 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { post, request } from './api';
 
 export type Filter = { fieldCode: string; operator: string; value: string | string[] | null };
-type FieldInfo = { fieldCode: string; displayName: string; kind: string; options?: Record<string, string> };
+export type FieldInfo = { fieldCode: string; displayName: string; kind: string; options?: Record<string, string> };
 export type Search = {
-  keyword: string; surgeryDateFrom: string | null; surgeryDateTo: string | null;
+  owner?: string; keyword: string; surgeryDateFrom: string | null; surgeryDateTo: string | null;
   filters: Filter[]; page: number; pageSize: 20 | 50 | 100;
   sortField: string; sortDirection: 'asc' | 'desc';
 };
-type Row = { id: number; version: number; values: Record<string, string | null> };
+export type Row = { id: number; version: number; values: Record<string, string | null> };
 export type SearchResult = { items: Row[]; total: number };
 export type ExportQuery = Search & { fieldCodes?: string[] };
 type SavedQuery = { id: number; name: string; conditions: Omit<Search, 'page' | 'pageSize'> };
@@ -24,39 +24,57 @@ const initial: Search = {
   page: 1, pageSize: 20, sortField: 'col_016', sortDirection: 'desc',
 };
 const column = createColumnHelper<Row>();
-const columns = [
+const recordLabels = [
   ['col_002', '姓名'], ['col_013', '住院号'], ['col_005', '手术种类'], ['col_449', '术前心电图'],
   ['col_453', '术后随访心电图（1个月）'], ['col_457', '术后随访心电图（3个月）'],
   ['col_461', '术后随访心电图（6个月）'],
-].map(([id, label]) => {
-  const qualifierStart = label.indexOf('（');
-  return column.accessor((row) => row.values[id], {
-    id,
-    header: qualifierStart === -1 ? label : () => <>
-      {label.slice(0, qualifierStart)}<wbr />
-      <span className="sort-heading-qualifier">{label.slice(qualifierStart)}</span>
-    </>,
-    cell: (cell) => <span title={cell.getValue() ?? undefined}>{cell.getValue() ?? '–'}</span>,
+];
+const draftLabels = [
+  ['col_002', '姓名'], ['col_013', '住院号'], ['col_016', '入院日期'], ['filled', '已填写大类'],
+  ['invalid', '待修正大类'], ['owner', '创建人'], ['editor', '最后修改人'], ['updated', '最后保存时间'],
+];
+function makeColumns(labels: string[][]) {
+  return labels.map(([id, label]) => {
+    const qualifierStart = label.indexOf('（');
+    return column.accessor((row) => row.values[id], {
+      id,
+      header: qualifierStart === -1 ? label : () => <>
+        {label.slice(0, qualifierStart)}<wbr />
+        <span className="sort-heading-qualifier">{label.slice(qualifierStart)}</span>
+      </>,
+      cell: (cell) => <span title={cell.getValue() ?? undefined}>{cell.getValue() ?? '–'}</span>,
+    });
   });
-});
+}
+const columns = makeColumns(recordLabels);
+const draftColumns = makeColumns(draftLabels);
 const operators = [
   ['eq', '等于'], ['ne', '不等于'], ['contains', '包含'], ['starts_with', '开头为'],
   ['gt', '大于'], ['gte', '大于等于'], ['lt', '小于'], ['lte', '小于等于'], ['is_empty', '为空'],
   ['between', '介于'], ['in', '属于任一项'],
 ];
 
-export function Records({ search, fields, onImport, onExport, onOpenRecord, csrf, onExpired, revision = 0 }: {
+export function Records({ drafts, admin = true, onNew, onDelete, hospitalNo, search, fields, onImport, onExport, onOpenRecord, csrf, onExpired, revision = 0 }: {
+  drafts?: boolean;
+  admin?: boolean;
+  onNew?: () => void;
+  onDelete?: (row: Row) => void;
+  hospitalNo?: string;
   search: (params: Search) => Promise<SearchResult>;
   fields: FieldInfo[];
-  onImport: () => void;
+  onImport?: () => void;
   onExport?: (params: ExportQuery) => Promise<void>;
   onOpenRecord?: (id: number) => void;
   csrf?: string;
   onExpired?: (error: unknown) => void;
   revision?: number;
 }) {
-  const [draft, setDraft] = useState(initial);
-  const [query, setQuery] = useState(initial);
+  const savedScope = drafts ? '?scope=drafts' : '';
+  const defaults = drafts ? { ...initial, sortField: 'updated' } : initial;
+  const [draft, setDraft] = useState<Search>(() => hospitalNo ? {
+    ...defaults, filters: [{ fieldCode: 'col_013', operator: 'eq', value: hospitalNo }],
+  } : defaults);
+  const [query, setQuery] = useState(draft);
   const [result, setResult] = useState<SearchResult>({ items: [], total: 0 });
   const [pending, setPending] = useState(true);
   const [exporting, setExporting] = useState(false);
@@ -76,14 +94,17 @@ export function Records({ search, fields, onImport, onExport, onOpenRecord, csrf
   const [savedMessage, setSavedMessage] = useState('');
   const savedTrigger = useRef<HTMLButtonElement>(null);
   const savedControl = useRef<HTMLDivElement>(null);
-  const table = useReactTable({ data: result.items, columns, getCoreRowModel: getCoreRowModel() });
+  const table = useReactTable({ data: result.items, columns: drafts ? draftColumns : columns, getCoreRowModel: getCoreRowModel() });
 
   useEffect(() => {
     let current = true;
     setPending(true);
     setError('');
     search(query).then(
-      (data) => { if (current) setResult(data); },
+      (data) => { if (current) {
+        if (query.page > 1 && !data.items.length) setQuery({ ...query, page: 1 });
+        else setResult(data);
+      } },
       (err) => { if (current) setError(err instanceof Error ? err.message : '查询失败'); },
     ).finally(() => { if (current) setPending(false); });
     return () => { current = false; };
@@ -117,7 +138,7 @@ export function Records({ search, fields, onImport, onExport, onOpenRecord, csrf
     setLoadingSaved(true);
     setError('');
     try {
-      const value = await (await request('/api/saved-queries')).json() as { items: SavedQuery[] };
+      const value = await (await request('/api/saved-queries' + savedScope)).json() as { items: SavedQuery[] };
       setSaved(value.items);
     } catch (reason) {
       onExpired?.(reason);
@@ -142,7 +163,7 @@ export function Records({ search, fields, onImport, onExport, onOpenRecord, csrf
     setSavingQuery(true);
     setError('');
     try {
-      const response = await post('/api/saved-queries', { name: name.trim(), conditions: draft }, csrf);
+      const response = await post('/api/saved-queries' + savedScope, { name: name.trim(), conditions: draft }, csrf);
       const item = await response.json() as SavedQuery;
       setSaved((items) => [item, ...items]);
       setSavedMessage(`已保存「${item.name}」`);
@@ -174,7 +195,7 @@ export function Records({ search, fields, onImport, onExport, onOpenRecord, csrf
     setDeletingQuery(true);
     setError('');
     try {
-      await request(`/api/saved-queries/${deleteTarget.id}`, {
+      await request(`/api/saved-queries/${deleteTarget.id}${savedScope}`, {
         method: 'DELETE', headers: { 'X-CSRF-Token': csrf },
       });
       setSaved((items) => items.filter((item) => item.id !== deleteTarget.id));
@@ -201,19 +222,23 @@ export function Records({ search, fields, onImport, onExport, onOpenRecord, csrf
   const canAdd = !!field && (condition.operator === 'is_empty' || (
     Array.isArray(condition.value) ? condition.value.length > 0 && condition.value.every(Boolean) : !!condition.value
   ));
-  const hasConditions = !!(draft.keyword.trim() || draft.surgeryDateFrom || draft.surgeryDateTo || draft.filters.length);
+  const hasConditions = !!(draft.owner?.trim() || draft.keyword.trim() || draft.surgeryDateFrom || draft.surgeryDateTo || draft.filters.length);
   return <section className="query-workspace" aria-labelledby="records-heading">
     <header className="page-head">
-      <div><h1 id="records-heading">住院记录</h1><p>默认按入院日期从新到旧排列</p></div>
+      <div><h1 id="records-heading">{drafts ? '住院草稿' : '住院记录'}</h1>
+        <p>{drafts ? (admin ? '全部草稿 · 最近保存的排在前面' : '我的草稿 · 最近保存的排在前面') : '默认按入院日期从新到旧排列'}</p></div>
       <div className="page-actions">
-        <Button kind="primary" size="md" onClick={onImport}>导入 Excel</Button>
+        {drafts && <Button size="md" onClick={onNew}>新建草稿</Button>}
+        {!drafts && <>
+        {admin && <Button kind="primary" size="md" onClick={onImport}>导入 Excel</Button>}
         <Button kind="secondary" size="md" disabled={!onExport || exporting}
           onClick={() => setExportSettingsOpen(true)} aria-haspopup="dialog">
           导出设置
         </Button>
-        <Button kind="secondary" size="md" onClick={() => void exportResults()} disabled={!onExport || pending || exporting}>
+        <Button kind={admin ? 'secondary' : 'primary'} size="md" onClick={() => void exportResults()} disabled={!onExport || pending || exporting}>
           {exporting ? '正在导出' : '导出 Excel'}
         </Button>
+        </>}
       </div>
     </header>
     {exportSettingsOpen && <ExportSettings fieldCodes={exportFields} csrf={csrf} onExpired={onExpired}
@@ -222,9 +247,11 @@ export function Records({ search, fields, onImport, onExport, onOpenRecord, csrf
         setExportSettingsOpen(false);
       }} />}
     {error && <SystemNotification kind="error" title={error} />}
-    <form className="search-bar" onSubmit={submit}>
+    <form className={drafts && admin ? 'search-bar draft-search' : 'search-bar'} onSubmit={submit}>
       <TextInput id="keyword" labelText="全局关键字" placeholder="住院号、姓名、手术名称" value={draft.keyword}
         onChange={(event) => setDraft({ ...draft, keyword: event.target.value })} />
+      {drafts && admin && <TextInput id="draft-owner" labelText="创建人" placeholder="输入账号" value={draft.owner ?? ''}
+        onChange={(event) => setDraft({ ...draft, owner: event.target.value })} />}
       <TextInput id="date-from" labelText="手术日期开始" type="date" value={draft.surgeryDateFrom ?? ''}
         onChange={(event) => setDraft({ ...draft, surgeryDateFrom: event.target.value || null })} />
       <TextInput id="date-to" labelText="手术日期结束" type="date" value={draft.surgeryDateTo ?? ''}
@@ -280,7 +307,7 @@ export function Records({ search, fields, onImport, onExport, onOpenRecord, csrf
           : filter.value} ×
       </Button>)}
       <Button kind="ghost" size="sm" className="filter-action" onClick={() => {
-        setDraft(initial); setQuery({ ...initial }); setSavedMessage('');
+        setDraft(defaults); setQuery({ ...defaults }); setSavedMessage('');
       }}>清除全部</Button>
       <Button kind="ghost" size="sm" className="filter-action" disabled={!csrf || !hasConditions}
         onClick={() => { setNaming(true); setSavedMessage(''); }}>另存为常用查询</Button>
@@ -294,7 +321,7 @@ export function Records({ search, fields, onImport, onExport, onOpenRecord, csrf
       <Button size="sm" kind="ghost" type="button" disabled={savingQuery} onClick={() => setNaming(false)}>取消</Button>
     </form>}
     <div className="table-scroll" aria-busy={pending}>
-      <Table aria-label="住院记录查询结果">
+      <Table aria-label={drafts ? '草稿查询结果' : '住院记录查询结果'} className={drafts ? 'draft-table' : undefined}>
         <TableHead>{table.getHeaderGroups().map((group) => <TableRow key={group.id}>
           {group.headers.map((header) => {
             const sorted = query.sortField === header.column.id;
@@ -311,26 +338,34 @@ export function Records({ search, fields, onImport, onExport, onOpenRecord, csrf
               </button>
             </TableHeader>;
           })}
+          {drafts && <TableHeader>操作</TableHeader>}
         </TableRow>)}</TableHead>
         <TableBody>
-          {pending ? <TableRow><TableCell colSpan={7}>正在查询…</TableCell></TableRow> :
+          {pending ? <TableRow><TableCell colSpan={drafts ? 9 : 7}>正在查询…</TableCell></TableRow> :
             table.getRowModel().rows.map((row) => <TableRow key={row.original.id}
               onClick={onOpenRecord ? () => onOpenRecord(row.original.id) : undefined}>
               {row.getVisibleCells().map((cell) => <TableCell key={cell.id}>
-                {cell.column.id === 'col_002' && onOpenRecord
+                {cell.column.id === 'col_002' && onOpenRecord && !drafts
                   ? <button type="button" className="record-link" aria-label={`打开住院记录 ${row.original.values.col_013 ?? row.original.id}`}
                     onClick={(event) => { event.stopPropagation(); onOpenRecord(row.original.id); }}>
                     {row.original.values.col_002 || '查看详情'}
                   </button>
+                  : cell.column.id === 'updated' ? new Date(row.original.values.updated!).toLocaleString('zh-CN', { hour12: false })
+                  : cell.column.id === 'invalid' ? <span className={row.original.values.invalid ? 'needs-fix' : ''}>
+                      {row.original.values.invalid || '—'}</span>
                   : cell.column.id === 'col_005'
                     ? fields.find((candidate) => candidate.fieldCode === 'col_005')?.options?.[row.original.values.col_005 ?? '']
                       ?? flexRender(cell.column.columnDef.cell, cell.getContext())
                     : flexRender(cell.column.columnDef.cell, cell.getContext())}
               </TableCell>)}
+              {drafts && <TableCell onClick={(event) => event.stopPropagation()}>
+                <Button kind="ghost" size="sm" onClick={() => onOpenRecord?.(row.original.id)}>继续录入</Button>
+                <Button kind="danger--ghost" size="sm" onClick={() => onDelete?.(row.original)}>删除</Button>
+              </TableCell>}
             </TableRow>)}
-          {!pending && !result.items.length && !error && <TableRow><TableCell colSpan={7} className="query-empty">
+          {!pending && !result.items.length && !error && <TableRow><TableCell colSpan={drafts ? 9 : 7} className="query-empty">
             {query.keyword || query.filters.length || query.surgeryDateFrom || query.surgeryDateTo
-              ? '没有符合当前筛选条件的记录' : '尚无住院记录'}
+              || query.owner ? '没有符合当前筛选条件的记录' : drafts ? '暂无草稿，点击「新建草稿」开始录入' : '尚无住院记录'}
           </TableCell></TableRow>}
         </TableBody>
       </Table>

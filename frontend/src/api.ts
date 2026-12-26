@@ -1,4 +1,4 @@
-export type Session = { csrfToken: string; remainingMs: number };
+export type Session = { id: number; username: string; role: 'admin' | 'user'; mustChange: boolean; csrfToken: string; remainingMs: number };
 
 export class ApiError extends Error {
   fields: Record<string, string>;

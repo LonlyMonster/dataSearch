@@ -6,6 +6,22 @@ import { displayValue, storedValue } from '../src/record-format';
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
+test('read-only details keep groups without requesting history or rendering save', async () => {
+  const request = vi.spyOn(api, 'request').mockImplementation(async (path) =>
+    path.endsWith('/groups/basic') ? Response.json({ version: 1, items: [
+      { fieldCode: 'col_002', displayName: '姓名', kind: 'text', value: '测试' },
+      { fieldCode: 'col_016', displayName: '入院日期', kind: 'date', value: '2026-01-01' },
+      { fieldCode: 'col_005', displayName: '手术种类', kind: 'enum', value: '1', options: { '1': '测试' } },
+    ] }) : Response.json({ version: 1, hospitalNo: '001', groups: [{ code: 'basic', name: '基本信息' }] }));
+  render(<RecordDetail readOnly id={1} csrf="test" onBack={vi.fn()} onDirty={vi.fn()}
+    onSaved={vi.fn()} onExpired={vi.fn()} />);
+  expect(await screen.findByLabelText('姓名')).toHaveAttribute('readonly');
+  expect(screen.getByLabelText('入院日期')).toHaveAttribute('readonly');
+  expect(screen.getByLabelText('手术种类')).toBeDisabled();
+  expect(screen.queryByText('保存修改')).not.toBeInTheDocument();
+  expect(request.mock.calls.map(([path]) => path)).toEqual(['/api/records/1', '/api/records/1/groups/basic']);
+});
+
 test('keeps edits across groups and submits an explicit clear', async () => {
   vi.spyOn(api, 'request').mockImplementation(async (path) => {
     if (path.endsWith('/groups/patient_basic')) {

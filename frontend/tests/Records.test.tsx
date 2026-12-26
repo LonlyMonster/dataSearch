@@ -5,6 +5,17 @@ import * as api from '../src/api';
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
+test('ordinary users can configure and export results without import or creation actions', async () => {
+  const onExport = vi.fn().mockResolvedValue(undefined);
+  render(<Records admin={false} fields={[]} search={async () => ({ items: [], total: 0 })} onExport={onExport} />);
+  await screen.findByText('尚无住院记录');
+  expect(screen.queryByText('导入 Excel')).not.toBeInTheDocument();
+  expect(screen.queryByText('新增住院信息')).not.toBeInTheDocument();
+  expect(screen.getByText('导出设置')).toBeEnabled();
+  fireEvent.click(screen.getByText('导出 Excel'));
+  await waitFor(() => expect(onExport).toHaveBeenCalledOnce());
+});
+
 test('shows import and export in the header and the result total to the left of pagination', async () => {
   const search = vi.fn().mockResolvedValue({ items: [], total: 128 });
   const onImport = vi.fn();

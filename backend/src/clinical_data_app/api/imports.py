@@ -1,10 +1,11 @@
 from dataclasses import asdict
 from pathlib import Path
 
-from clinical_data_app.imports.coordinator import ImportConflict, ImportCoordinator
-from fastapi import APIRouter, HTTPException, UploadFile
+from fastapi import APIRouter, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
+
+from clinical_data_app.imports.coordinator import ImportConflict, ImportCoordinator
 
 from .downloads import TemporaryDownload
 
@@ -54,8 +55,8 @@ def imports_router(coordinator: ImportCoordinator, template: Path) -> APIRouter:
         )
 
     @router.post("/{preflight_id}/commit", status_code=202)
-    def commit(preflight_id: str, body: CommitRequest):
-        return public(protect(coordinator.commit, preflight_id, body.warningsConfirmed))
+    def commit(request: Request, preflight_id: str, body: CommitRequest):
+        return public(protect(coordinator.commit, preflight_id, body.warningsConfirmed, request.state.user["username"]))
 
     @router.delete("/{preflight_id}", status_code=204)
     def cancel(preflight_id: str):
