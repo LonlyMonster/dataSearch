@@ -66,7 +66,7 @@ def changed_record(current, submitted, registry):
     return {code: (current[code], merged[code]) for code in submitted if current[code] != merged[code]}
 
 
-def save_record(database, registry, record_id, patch, actor=None):
+def save_record(database, registry, record_id, patch, actor=None, actor_id=None):
     with database.transaction() as connection:
         current = read_record(connection, record_id)
         if current["version"] != patch.version:
@@ -99,9 +99,9 @@ def save_record(database, registry, record_id, patch, actor=None):
             raise
         connection.executemany(
             "INSERT INTO record_changes(record_id,hospital_no,field_code,field_name,"
-            "old_value,new_value,old_format,new_format,source,actor) VALUES (?,?,?,?,?,?,?,?,'manual',?)",
+            "old_value,new_value,old_format,new_format,source,actor,actor_id) VALUES (?,?,?,?,?,?,?,?,'manual',?,?)",
             ((record_id, hospital_no, code, registry[code].display_name, before, after,
-              old_formats[code], formats.get(code), actor) for code, (before, after) in changes.items()),
+              old_formats[code], formats.get(code), actor, actor_id) for code, (before, after) in changes.items()),
         )
         return {"id": record_id, "version": patch.version + 1, "changed": len(changes)}
 
@@ -121,11 +121,13 @@ def history_rows(connection, *, limit, cursor, filters, params):
         "fieldName": "field_name", "oldValue": "old_value", "newValue": "new_value",
         "oldFormat": "old_format", "newFormat": "new_format",
         "source": "source", "batchId": "batch_id", "changedAt": "changed_at",
-        "importFilename": "import_filename", "actor": "operator_name",
+        "importFilename": "import_filename", "actor": "operator_name", "actorId": "operator_id",
     }
     results = connection.execute(
-        "SELECT c.*, b.filename AS import_filename, COALESCE(c.actor,b.actor) AS operator_name FROM record_changes AS c "
-        "LEFT JOIN import_batches AS b ON c.source = 'import' AND b.id = c.batch_id"
+        "SELECT c.*, b.filename AS import_filename, COALESCE(c.actor,b.actor) AS operator_name, "
+        "COALESCE(c.actor_id,b.actor_id,legacy.user_id) AS operator_id FROM record_changes AS c "
+        "LEFT JOIN import_batches AS b ON c.source = 'import' AND b.id = c.batch_id "
+        "LEFT JOIN legacy_actors AS legacy ON legacy.username = COALESCE(c.actor,b.actor)"
         f"{clause} ORDER BY c.changed_at DESC, c.id DESC LIMIT ?",
         (*args, limit + 1),
     ).fetchall()
@@ -167,7 +169,8 @@ def records_router(database: Database, registry: FieldRegistry, groups: dict[str
 
     @router.patch("/api/records/{record_id:int}")
     def update(request: Request, record_id: int, patch: RecordPatch):
-        return save_record(database, registry, record_id, patch, request.state.user["username"])
+        user = request.state.user
+        return save_record(database, registry, record_id, patch, user["username"], user["id"])
 
     @router.get("/api/records/{record_id:int}/history")
     def history(record_id: int, limit: int = Query(100, ge=1, le=100),
@@ -178,10 +181,14 @@ def records_router(database: Database, registry: FieldRegistry, groups: dict[str
                                 filters=["c.record_id=?"], params=[record_id])
 
     @router.get("/api/history")
-    def all_history(actor: str = "", hospitalNo: str = Query("", max_length=256),
+    def all_history(actor: str = "", actorId: int | None = Query(None, ge=1),
+                    hospitalNo: str = Query("", max_length=256),
                     source: Literal["manual", "import"] | None = None,
                     limit: int = Query(100, ge=1, le=100), cursor: int | None = Query(None, ge=1)):
         conditions, params = [], []
+        if actorId is not None:
+            conditions.append("COALESCE(c.actor_id,b.actor_id,legacy.user_id) = ?")
+            params.append(actorId)
         if actor.strip():
             conditions.append("COALESCE(c.actor,b.actor) = ?")
             params.append(actor.strip())

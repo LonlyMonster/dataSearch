@@ -13,7 +13,7 @@ def migrate(database: Database, registry: FieldRegistry) -> None:
             )
         """)
         versions = {row[0] for row in connection.execute("SELECT version FROM schema_migrations")}
-        if versions - {1, 2, 3, 4, 5, 6, 7, 8, 9, 10}:
+        if versions - {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}:
             raise RuntimeError("数据库包含应用不支持的迁移版本")
         if 1 not in versions:
             create_schema(connection, registry)
@@ -135,3 +135,19 @@ def migrate(database: Database, registry: FieldRegistry) -> None:
                 )
             """)
             connection.execute("INSERT INTO schema_migrations (version) VALUES (10)")
+        if 11 not in versions:
+            for table in ("record_changes", "import_batches"):
+                connection.execute(
+                    f"ALTER TABLE {table} ADD COLUMN actor_id INTEGER REFERENCES users(id)"
+                )
+            # Snapshot only unambiguous names, including deleted accounts. History is append-only.
+            connection.execute("""
+                CREATE TABLE legacy_actors (
+                    username TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id)
+                )
+            """)
+            connection.execute("""
+                INSERT INTO legacy_actors(username, user_id)
+                SELECT username, MIN(id) FROM users GROUP BY username HAVING COUNT(*) = 1
+            """)
+            connection.execute("INSERT INTO schema_migrations (version) VALUES (11)")

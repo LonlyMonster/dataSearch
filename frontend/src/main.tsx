@@ -3,7 +3,7 @@ import '@carbon/styles/css/styles.css';
 import './styles.css';
 import { Button, Modal } from '@carbon/react';
 import { UserAvatar } from '@carbon/react/icons';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ApiError, downloadResponse, post, request, type Session } from './api';
 import { Login } from './Login';
@@ -34,8 +34,8 @@ function App() {
   const expiry = useRef(0);
   const csrf = session?.csrfToken;
 
-  const applySession = useCallback((data: Session) => {
-    expiry.current = Date.now() + data.remainingMs;
+  const applySession = useCallback((data: Session, started: number) => {
+    expiry.current = started + data.remainingMs;
     setSession(data);
     setConnectionError('');
     setPasswordChanged(false);
@@ -51,8 +51,11 @@ function App() {
     setChangingPassword(false);
   }, []);
   const readSession = useCallback(async () => {
-    applySession(await (await request('/api/session')).json());
-  }, [applySession]);
+    const started = Date.now();
+    const data = await (await request('/api/session')).json();
+    if (!(started + data.remainingMs > Date.now())) return expire();
+    applySession(data, started);
+  }, [applySession, expire]);
 
   useEffect(() => {
     readSession().catch((error) => {
@@ -62,11 +65,36 @@ function App() {
     }).finally(() => setChecking(false));
   }, [readSession]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!csrf || session?.mustChange) return;
     let disposed = false;
     let liveRequest = false;
     let lastActivity = 0;
+    let timer: number;
+    let locked = false;
+    let lockTimeout: number | undefined;
+
+    function unlock() {
+      if (!locked) return;
+      locked = false;
+      window.clearTimeout(lockTimeout);
+      lockTimeout = undefined;
+      document.body.hidden = false;
+    }
+    function checkExpiry() {
+      window.clearTimeout(timer);
+      const remaining = expiry.current - Date.now();
+      if (remaining > 0) {
+        timer = window.setTimeout(checkExpiry, remaining);
+        return;
+      }
+      // Cover portals as well as the app, without discarding unsaved edits.
+      locked = true;
+      document.body.hidden = true;
+      if (document.hidden || lockTimeout !== undefined) return;
+      lockTimeout = window.setTimeout(expire, 10_000);
+      void sync(false);
+    }
     const handleError = (error: unknown) => {
       if (disposed) return;
       if (error instanceof ApiError && error.status === 401) expire();
@@ -75,12 +103,19 @@ function App() {
     async function sync(active: boolean) {
       if (liveRequest || disposed) return;
       liveRequest = true;
+      const started = Date.now();
       try {
         const response = active ? await post('/api/session/activity', {}, csrf)
           : await request('/api/session');
         const data = await response.json();
-        if (!disposed && data.csrfToken !== csrf) expire();
-        else if (!disposed) applySession(data);
+        if (disposed) return;
+        if (data.csrfToken !== csrf || !(started + data.remainingMs > Date.now())) {
+          expire();
+          return;
+        }
+        applySession(data, started);
+        unlock();
+        checkExpiry();
       } catch (error) {
         handleError(error);
         if (Date.now() >= expiry.current && !disposed) expire();
@@ -89,17 +124,17 @@ function App() {
       }
     }
     function markActivity(event: Event) {
-      if (!event.isTrusted || Date.now() - lastActivity < 10_000) return;
+      if (locked || !event.isTrusted || Date.now() - lastActivity < 10_000) return;
       if (liveRequest) return;
       lastActivity = Date.now();
       void sync(true);
     }
-    async function onVisibility() {
-      if (!document.hidden) await sync(false);
+    function onVisibility() {
+      if (document.hidden) return;
+      if (Date.now() >= expiry.current) checkExpiry();
+      else void sync(false);
     }
-    const timer = window.setInterval(() => {
-      if (!document.hidden && Date.now() >= expiry.current) void sync(false);
-    }, 1000);
+    checkExpiry();
     const events = ['pointerdown', 'keydown', 'wheel'];
     events.forEach((event) => window.addEventListener(event, markActivity, { passive: true }));
     document.addEventListener('visibilitychange', onVisibility);
@@ -108,7 +143,8 @@ function App() {
     }).catch(handleError);
     return () => {
       disposed = true;
-      window.clearInterval(timer);
+      window.clearTimeout(timer);
+      unlock();
       events.forEach((event) => window.removeEventListener(event, markActivity));
       document.removeEventListener('visibilitychange', onVisibility);
     };

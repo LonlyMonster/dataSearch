@@ -261,6 +261,35 @@ def test_excel_upload_preflight_commit_and_query(context):
         assert history[0]["newValue"] == "测试再次导入"
         assert history[0]["importFilename"] == "复核后导入.xlsx"
         assert history[0]["batchId"] == 2
+        assert history[0]["actorId"] == client.get("/api/session").json()["id"]
+
+
+def test_history_distinguishes_reused_username(context):
+    client, _, config = context
+    headers = HEADERS | {"X-CSRF-Token": login(client)}
+    original = client.get("/api/session").json()["id"]
+    database = Database(config.database_path)
+    with database.transaction() as db:
+        record = db.execute("INSERT INTO records(col_013) VALUES ('H123')").lastrowid
+
+    def change(version, value):
+        response = client.patch(f"/api/records/{record}", headers=headers,
+                                json={"version": version, "values": {"col_002": value}})
+        assert response.status_code == 200
+
+    change(1, "甲")
+    with database.transaction() as db:
+        db.execute("UPDATE users SET deleted=1 WHERE id=?", (original,))
+        replacement = db.execute(
+            "INSERT INTO users(username,password_hash,role,must_change) "
+            "SELECT username,password_hash,role,0 FROM users WHERE id=?", (original,)
+        ).lastrowid
+    headers["X-CSRF-Token"] = login(client)
+    change(2, "乙")
+    items = client.get("/api/history?actor=test").json()["items"]
+    assert [item["actorId"] for item in items] == [replacement, original]
+    filtered = client.get(f"/api/history?actorId={original}").json()["items"]
+    assert [item["newValue"] for item in filtered] == ["甲"]
 
 
 def test_record_detail_edit_conflict_and_history(context):

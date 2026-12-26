@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from clinical_data_app.database import Database
 from clinical_data_app.fields.registry import load_registry
+from clinical_data_app.record_service import history_rows
 from clinical_data_app.schema.migrations import migrate
 
 
@@ -30,6 +31,29 @@ def test_schema_contains_current_business_columns_and_unique_hospital_number(dat
         assert connection.execute("SELECT col_027 FROM records").fetchone()[0] == "68.200"
         with pytest.raises(sqlite3.IntegrityError):
             connection.execute("INSERT INTO records (col_013) VALUES ('H001')")
+
+
+def test_migration_preserves_unambiguous_legacy_actors(database):
+    registry = load_registry(Path(__file__).parents[2] / "resources/field_definitions.json")
+    with database.transaction() as db:
+        db.execute("DELETE FROM schema_migrations WHERE version=11")
+        db.execute("DROP TABLE legacy_actors")
+        db.execute("ALTER TABLE record_changes DROP COLUMN actor_id")
+        db.execute("ALTER TABLE import_batches DROP COLUMN actor_id")
+        db.executemany(
+            "INSERT INTO users(username,deleted,role,password_hash) VALUES (?,?,'user','')",
+            [("old", 1), ("shared", 1), ("shared", 0)],
+        )
+        db.execute("INSERT INTO records(col_013) VALUES ('H1')")
+        db.executemany(
+            "INSERT INTO record_changes(record_id,hospital_no,field_code,field_name,source,actor) "
+            "VALUES (1,'H1','col_002','姓名','manual',?)", [("old",), ("shared",)],
+        )
+    migrate(database, registry)
+    with database.transaction() as db:
+        db.execute("INSERT INTO users(username,role,password_hash) VALUES ('old','user','')")
+        rows = history_rows(db, limit=10, cursor=None, filters=[], params=[])["items"]
+        assert [(row["actor"], row["actorId"]) for row in rows] == [("shared", None), ("old", 1)]
 
 
 def test_transaction_rolls_back_all_tables(database):

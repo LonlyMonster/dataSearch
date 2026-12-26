@@ -28,7 +28,7 @@ def imports_router(coordinator: ImportCoordinator, template: Path) -> APIRouter:
             raise HTTPException(409, str(exc)) from None
 
     def public(job):
-        return {key: value for key, value in asdict(job).items() if key not in {"file_hash", "touched"}}
+        return {key: value for key, value in asdict(job).items() if key not in {"file_hash", "touched", "actor_id"}}
 
     @router.get("/template.xlsx")
     def download_template():
@@ -56,7 +56,9 @@ def imports_router(coordinator: ImportCoordinator, template: Path) -> APIRouter:
 
     @router.post("/{preflight_id}/commit", status_code=202)
     def commit(request: Request, preflight_id: str, body: CommitRequest):
-        return public(protect(coordinator.commit, preflight_id, body.warningsConfirmed, request.state.user["username"]))
+        user = request.state.user
+        return public(protect(coordinator.commit, preflight_id, body.warningsConfirmed,
+                              user["username"], user["id"]))
 
     @router.delete("/{preflight_id}", status_code=204)
     def cancel(preflight_id: str):
