@@ -285,9 +285,10 @@ button, input, select { font-family: inherit; }
   background: var(--ui-control); color: var(--ui-text); border: 1px solid var(--ui-border);
   border-radius: var(--ui-radius);
 }
-.field-mapping table { width: 100%; min-width: 720px; table-layout: fixed; }
+.field-mapping table { width: 100%; min-width: 880px; table-layout: fixed; }
 .mapping-template-column { width: 100px; }
 .mapping-field-column { width: 132px; }
+.mapping-display-column { width: 28%; }
 .mapping-rule-column { width: 232px; }
 .mapping-cell-text { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .field-mapping :is(th, td):not(:nth-child(2)) { white-space: nowrap; }

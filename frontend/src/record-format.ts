@@ -1,3 +1,9 @@
+const templateNumber = /^[A-K](?:\d+(?:[.．]\d+)*(?:[.．](?!\d)\s*|\s+|(?=\p{Script=Han}))|[.．]\s*)(?=\S)/u;
+
+export function recordFieldLabel(name: string) {
+  return name.replace(templateNumber, '');
+}
+
 function moveDecimal(source: string, places: number) {
   const match = /^([+-]?)(\d+)(?:\.(\d+))?$/.exec(source.trim());
   if (!match) return null;

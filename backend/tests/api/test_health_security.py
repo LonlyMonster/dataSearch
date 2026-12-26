@@ -93,9 +93,12 @@ def test_field_mapping_reads_all_original_template_columns(context):
     columns = {item["column"]: item for item in items}
     assert columns["M"] == {
         "column": "M", "header": "A1.住院号", "fieldCode": "col_013", "aliasOf": None, "ignored": False,
+        "displayName": "A1.住院号",
     }
     assert columns["BK"]["header"] == "术前甲功TSH"
+    assert columns["BK"]["displayName"] == "TSH"
     assert columns["WA"]["aliasOf"] == "col_013"
+    assert columns["WA"]["displayName"] == columns["M"]["displayName"]
     assert columns["G"]["ignored"] is True
     assert client.post("/api/field-mapping", headers=headers, json={}).status_code == 405
 

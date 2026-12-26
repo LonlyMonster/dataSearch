@@ -250,6 +250,7 @@ def create_app(
             "column": field.excel_column,
             "header": field.original_header,
             "fieldCode": field.field_code,
+            "displayName": display_registry[field.alias_of or field.field_code].display_name,
             "aliasOf": field.alias_of,
             "ignored": field.field_code in EXCLUDED_CONTACT_FIELDS,
         } for field in registry.values()]}

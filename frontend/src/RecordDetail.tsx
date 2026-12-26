@@ -3,7 +3,7 @@ import { Button, Select, SelectItem, TextInput } from '@carbon/react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { ApiError, post, request } from './api';
 import { History } from './History';
-import { displayValue, storedValue } from './record-format';
+import { displayValue, recordFieldLabel, storedValue } from './record-format';
 
 type Group = { code: string; name: string; size: number };
 type Detail = { version: number; hospitalNo: string; name: string | null; groups: Group[] };
@@ -12,8 +12,6 @@ type Field = {
   kind: string; required: boolean;
   value: string | null; format: string | null; options: Record<string, string>;
 };
-const templateNumber = /^[A-K](?:\d+(?:[.．]\d+)*(?:[.．](?!\d)\s*|\s+|(?=\p{Script=Han}))|[.．]\s*)(?=\S)/u;
-
 function RecordFields({ items, renderField, errors }: {
   items: Field[];
   renderField: (field: Field) => ReactNode;
@@ -172,7 +170,7 @@ export function RecordDetail({ id, csrf, onBack, onSaved, onDirty, onExpired }: 
         {fields ? <RecordFields items={fields} errors={errors} renderField={(field) => {
             const value = field.fieldCode in edits ? edits[field.fieldCode] ?? '' : displayValue(field.value, field.format);
             const properties = {
-              id: field.fieldCode, labelText: field.displayName.replace(templateNumber, ''), value,
+              id: field.fieldCode, labelText: recordFieldLabel(field.displayName), value,
               required: field.required, disabled: saving || conflict,
               invalid: Boolean(errors[field.fieldCode]), invalidText: errors[field.fieldCode],
               onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => edit(field, event.target.value),

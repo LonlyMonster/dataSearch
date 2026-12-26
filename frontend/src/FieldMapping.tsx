@@ -1,9 +1,12 @@
 import { Button, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, TextInput } from '@carbon/react';
 import { useEffect, useState } from 'react';
 import { request } from './api';
+import { recordFieldLabel } from './record-format';
 import { SystemNotification } from './SystemNotification';
 
-type Mapping = { column: string; header: string; fieldCode: string; aliasOf: string | null; ignored: boolean };
+type Mapping = {
+  column: string; header: string; fieldCode: string; displayName: string; aliasOf: string | null; ignored: boolean;
+};
 const pageSize = 50;
 
 export function FieldMapping({ onExpired }: { onExpired: (error: unknown) => void }) {
@@ -17,7 +20,9 @@ export function FieldMapping({ onExpired }: { onExpired: (error: unknown) => voi
     request('/api/field-mapping', { signal: controller.signal })
       .then((response) => response.json())
       .then((data: { items: Mapping[] }) => {
-        if (!controller.signal.aborted) setItems(data.items);
+        if (!controller.signal.aborted) {
+          setItems(data.items.map((item) => ({ ...item, displayName: recordFieldLabel(item.displayName) })));
+        }
       })
       .catch((reason: unknown) => {
         if (controller.signal.aborted) return;
@@ -28,8 +33,8 @@ export function FieldMapping({ onExpired }: { onExpired: (error: unknown) => voi
   }, [onExpired]);
 
   const keyword = search.trim().toLowerCase();
-  const matches = items?.filter(({ column, header, fieldCode, aliasOf }) => (
-    column.toLowerCase() === keyword || [header, fieldCode, aliasOf ?? '']
+  const matches = items?.filter(({ column, header, fieldCode, displayName, aliasOf }) => (
+    column.toLowerCase() === keyword || [header, fieldCode, displayName, aliasOf ?? '']
       .some((value) => value.toLowerCase().includes(keyword))
   )) ?? [];
   const offset = (page - 1) * pageSize;
@@ -40,7 +45,7 @@ export function FieldMapping({ onExpired }: { onExpired: (error: unknown) => voi
       <div><h1 id="mapping-heading">字段映射</h1><p>Excel 导入模板列与系统字段的对应关系（只读）</p></div>
     </header>
     <div className="mapping-search">
-      <TextInput id="mapping-search" labelText="搜索模板列、原始表头或字段编号"
+      <TextInput id="mapping-search" labelText="搜索模板列、原始表头、字段编号或网页显示名称"
         placeholder="例如：M、住院号、col_013" value={search}
         onChange={(event) => { setSearch(event.target.value); setPage(1); }} />
     </div>
@@ -51,10 +56,11 @@ export function FieldMapping({ onExpired }: { onExpired: (error: unknown) => voi
           <col className="mapping-template-column" />
           <col />
           <col className="mapping-field-column" />
+          <col className="mapping-display-column" />
           <col className="mapping-rule-column" />
         </colgroup>
         <TableHead><TableRow>
-          {['模板列', 'Excel 原始表头', '字段编号', '导入规则'].map((label) =>
+          {['模板列', 'Excel 原始表头', '字段编号', '网页显示名称', '导入规则'].map((label) =>
             <TableHeader key={label} scope="col">{label}</TableHeader>)}
         </TableRow></TableHead>
         <TableBody>
@@ -64,10 +70,11 @@ export function FieldMapping({ onExpired }: { onExpired: (error: unknown) => voi
               <TableCell>{item.column}</TableCell>
               <TableCell><span className="mapping-cell-text" title={item.header}>{item.header}</span></TableCell>
               <TableCell>{item.fieldCode}</TableCell>
+              <TableCell><span className="mapping-cell-text" title={item.displayName}>{item.displayName}</span></TableCell>
               <TableCell><span className="mapping-cell-text" title={rule}>{rule}</span></TableCell>
             </TableRow>;
           })}
-          {!visible.length && !error && <TableRow><TableCell colSpan={4}>
+          {!visible.length && !error && <TableRow><TableCell colSpan={5}>
             {items ? '没有匹配的映射' : '正在载入字段映射…'}
           </TableCell></TableRow>}
         </TableBody>
